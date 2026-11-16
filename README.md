@@ -263,6 +263,7 @@ A continuación se detalla la organización limpia y modular del repositorio:
 │   ├── interv_totales.py                 # Cálculo de totales y agregados del corpus
 │   ├── mapa_interactivo.py               # Mapas coropléticos de la Argentina con slider temporal
 │   └── provincias.geojson                # Geometrías oficiales de las provincias argentinas (IGN)
+├── MANUAL_DASHBOARD_NER.md               # Manual de usuario para generar y usar el Dashboard NER dinámico
 ├── requirements.txt                      # Dependencias del proyecto en Python
 ├── .env.example                          # Plantilla de variables de entorno requeridas
 ├── .gitignore                            # Reglas de exclusión de git
@@ -318,18 +319,22 @@ OPENAI_API_KEY=tu-api-key-de-openai   # Opcional para curador_ia.py
 # Ejecutar el motor NER y ABSA directamente sobre las tablas 3NF
 python analisis_ner/motor_ner.py --lote 1000
 
-# Generar el Dashboard interactivo NER unificado
+# Generar el Dashboard interactivo NER unificado (con los términos por defecto)
 python Creacion_graficos/generar_dashboard_ner.py
+
+# Generar un Dashboard enfocado en un único término específico o lista personalizada
+python Creacion_graficos/generar_dashboard_ner.py --palabras "Banco Central" --titulo "Debate sobre el Banco Central (1929-1939)" --salida Creacion_graficos/graficos/dashboard_bcra.html
 ```
+> Para ver todas las opciones de personalización y uso de filtros, consultar el [**Manual de Usuario del Dashboard NER**](MANUAL_DASHBOARD_NER.md).
 
 ---
 
 ## 📊 Visualizaciones y Resultados
 
-Todas las visualizaciones son documentos HTML autocontenidos generados con Plotly que pueden descargarse o abrirse directamente en cualquier navegador web:
+Todas las visualizaciones son documentos HTML autocontenidos que pueden descargarse o abrirse directamente en cualquier navegador web:
 
 ### 🌐 Dashboard Analítico Interactivo
-* [**Dashboard Roca-Runciman y Entidades de Política Comercial**](Creacion_graficos/graficos/dashboard_roca_runciman_ner.html): Panel unificado con métricas clave, filtros interactivos en vivo (año, provincia, partido político, ley tratada, palabra clave) y tabla documental de discursos.
+* [**Dashboard Roca-Runciman y Entidades de Política Comercial**](Creacion_graficos/graficos/dashboard_roca_runciman_ner.html): Panel unificado 100% autocontenido con selectores de selección múltiple (año, provincia, partido político, ley tratada, sesión, archivo PDF, término y entidad NER), filtro desplegable por rango de fechas (inicio–fin) y tabla documental de intervenciones. Ver [**Manual de Usuario**](MANUAL_DASHBOARD_NER.md).
 
 ### 🗺️ Cartografía Parlamentaria Per Cápita
 * [**Mapa de Diputados (Intervenciones per cápita)**](Creacion_graficos/graficos/mapa_provincias_diputados_per_capita.html): Actividad provincial ponderada por las 158 bancas históricas, con slider temporal y marcador interactivo para CABA.
