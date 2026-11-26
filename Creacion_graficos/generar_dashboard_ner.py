@@ -1755,87 +1755,87 @@ def construir_html_dashboard_estandarizado(
       overflow-y: auto;
     }}
 
-    /* Panel de Agrupación Manual de Partidos en Otros */
-    .party-grouping-panel {{
-      background: var(--bg-subtle);
-      border: 1px solid var(--border-light);
-      border-radius: var(--radius-md);
-      padding: 11px 12px;
-      margin-bottom: 12px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }}
-
-    .party-grouping-header {{
+    /* Menús desplegables independientes por gráfico */
+    .chart-dim-dropdowns {{
       display: flex;
       flex-wrap: wrap;
-      justify-content: space-between;
       align-items: center;
-      gap: 8px;
-    }}
-
-    .party-grouping-actions {{
-      display: flex;
-      flex-wrap: wrap;
       gap: 6px;
     }}
 
-    .party-grouping-btn {{
+    .cf-dd-wrap {{
+      position: relative;
+      display: inline-block;
+    }}
+
+    .cf-dd-btn {{
       background: #ffffff;
       border: 1px solid var(--border);
-      color: var(--text-secondary);
-      border-radius: 5px;
-      padding: 3px 8px;
-      font-size: 11px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: all 0.12s;
-    }}
-
-    .party-grouping-btn:hover {{
-      background: var(--primary-light);
-      border-color: #93c5fd;
-      color: var(--primary);
-    }}
-
-    .party-pills-grid {{
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      max-height: 135px;
-      overflow-y: auto;
-      padding: 2px 0;
-    }}
-
-    .party-pill-check {{
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      background: #ffffff;
-      border: 1px solid var(--border);
-      border-radius: 999px;
-      padding: 3px 9px;
+      border-radius: 6px;
+      padding: 4px 9px;
       font-size: 11px;
       font-weight: 600;
       color: var(--text-main);
       cursor: pointer;
-      transition: all 0.12s;
-      user-select: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+      transition: border-color 0.12s, background-color 0.12s, box-shadow 0.12s;
     }}
 
-    .party-pill-check.is-otros {{
-      background: #f1f5f9;
-      border-style: dashed;
-      color: var(--text-muted);
+    .cf-dd-btn:hover {{
+      border-color: #94a3b8;
+      background: #f8fafc;
     }}
 
-    .party-pill-check input {{
+    .cf-dd-btn.is-filtered {{
+      border-color: #1d4ed8;
+      background: #eff6ff;
+      color: #1e3a8a;
+      font-weight: 700;
+    }}
+
+    .cf-dd-panel {{
+      position: absolute;
+      top: calc(100% + 4px);
+      left: 0;
+      width: 320px;
+      max-width: 90vw;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      box-shadow: var(--shadow-pop);
+      z-index: 85;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }}
+
+    .cf-dd-panel.align-right {{
+      left: auto;
+      right: 0;
+    }}
+
+    .cf-dd-otros-bar {{
+      padding: 6px 10px;
+      background: #f8fafc;
+      border-bottom: 1px solid var(--border-light);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      cursor: pointer;
+    }}
+
+    .cf-dd-otros-bar input {{
       accent-color: var(--primary);
       cursor: pointer;
     }}
 
-    .party-swatch-dot {{
+    .cf-swatch-dot {{
       width: 8px;
       height: 8px;
       border-radius: 999px;
@@ -1979,6 +1979,8 @@ def construir_html_dashboard_estandarizado(
       display: flex;
       flex-direction: column;
       gap: 8px;
+      position: relative;
+      overflow: visible;
     }}
 
     .quad-card-header {{
@@ -2474,35 +2476,8 @@ def construir_html_dashboard_estandarizado(
           </div>
         </div>
 
-        <!-- Agrupador Manual de Partidos Políticos en "Otros" -->
-        <div class="party-grouping-panel" id="party-grouping-panel">
-          <div class="party-grouping-header">
-            <div>
-              <div style="font-size: 12px; font-weight: 800; color: var(--text-main);">
-                Desglose Manual de Partidos Políticos y Agrupación en «Otros»
-              </div>
-              <div style="font-size: 11px; color: var(--text-muted);">
-                Marcá qué partidos querés ver desglosados en los gráficos; los partidos desmarcados se agrupan automáticamente en «Otros» sin ocultar intervenciones.
-              </div>
-            </div>
-            <div class="controls-inline">
-              <span class="filters-summary" id="party-grouping-summary"></span>
-              <label class="chart-checkbox-label" style="font-size: 11.5px;">
-                <input type="checkbox" id="cb-group-otros" checked onchange="onGroupOtrosToggle()" />
-                <span>Agrupar no marcados en «Otros»</span>
-              </label>
-            </div>
-          </div>
-          <div class="party-grouping-actions">
-            <button type="button" class="party-grouping-btn" onclick="setPresetPartidosDesglose('all')">Todos los partidos (sin «Otros»)</button>
-            <button type="button" class="party-grouping-btn" onclick="setPresetPartidosDesglose('top7')">Principales (Top 7) + resto en «Otros»</button>
-            <button type="button" class="party-grouping-btn" onclick="setPresetPartidosDesglose('radicales')">Todos los Radicalismos + resto en «Otros»</button>
-            <button type="button" class="party-grouping-btn" onclick="setPresetPartidosDesglose('concordancia')">Concordancia / Conservadores + resto en «Otros»</button>
-            <button type="button" class="party-grouping-btn" onclick="setPresetPartidosDesglose('provinciales')">Partidos Provinciales + resto en «Otros»</button>
-            <button type="button" class="party-grouping-btn" onclick="setPresetPartidosDesglose('none')">Desmarcar todos (elegir a mano)</button>
-          </div>
-          <div class="party-pills-grid" id="party-grouping-list"></div>
-        </div>
+        <!-- Menús desplegables independientes del Constructor -->
+        <div id="custom-chart-dropdowns" class="chart-dim-dropdowns" style="margin-bottom: 10px;"></div>
 
         <div class="chart-builder-actions">
           <div>
@@ -2546,7 +2521,6 @@ def construir_html_dashboard_estandarizado(
               </div>
               <div class="controls-inline">
                 <select id="q1-sel" class="filter-select" style="width: auto; padding: 4px 8px; font-size: 11px;" onchange="renderFourCoreCharts()">
-                  <option value="none">Total general</option>
                   <option value="camara" selected>Por Cámara</option>
                   <option value="partido">Por Partido</option>
                   <option value="prov">Por Provincia</option>
@@ -2554,6 +2528,7 @@ def construir_html_dashboard_estandarizado(
                 <button type="button" class="btn btn-secondary" style="padding: 4px 8px; font-size: 11px;" onclick="promoteCoreChart(1)">Ampliar</button>
               </div>
             </div>
+            <div id="q1-dropdowns" class="chart-dim-dropdowns"></div>
             <div id="q1-svg"></div>
             <div id="q1-legend" class="legend-wrap" style="margin-top: 4px; padding-top: 6px;"></div>
           </div>
@@ -2567,7 +2542,6 @@ def construir_html_dashboard_estandarizado(
               </div>
               <div class="controls-inline">
                 <select id="q2-sel" class="filter-select" style="width: auto; padding: 4px 8px; font-size: 11px;" onchange="renderFourCoreCharts()">
-                  <option value="none">Total general</option>
                   <option value="camara" selected>Por Cámara</option>
                   <option value="partido">Por Partido</option>
                   <option value="prov">Por Provincia</option>
@@ -2575,6 +2549,7 @@ def construir_html_dashboard_estandarizado(
                 <button type="button" class="btn btn-secondary" style="padding: 4px 8px; font-size: 11px;" onclick="promoteCoreChart(2)">Ampliar</button>
               </div>
             </div>
+            <div id="q2-dropdowns" class="chart-dim-dropdowns"></div>
             <div id="q2-svg"></div>
             <div id="q2-legend" class="legend-wrap" style="margin-top: 4px; padding-top: 6px;"></div>
           </div>
@@ -2597,6 +2572,7 @@ def construir_html_dashboard_estandarizado(
                 <button type="button" class="btn btn-secondary" style="padding: 4px 8px; font-size: 11px;" onclick="promoteCoreChart(3)">Ampliar</button>
               </div>
             </div>
+            <div id="q3-dropdowns" class="chart-dim-dropdowns"></div>
             <div id="q3-svg"></div>
             <div id="q3-legend" class="legend-wrap" style="margin-top: 4px; padding-top: 6px;"></div>
           </div>
@@ -2618,6 +2594,7 @@ def construir_html_dashboard_estandarizado(
                 <button type="button" class="btn btn-secondary" style="padding: 4px 8px; font-size: 11px;" onclick="promoteCoreChart(4)">Ampliar</button>
               </div>
             </div>
+            <div id="q4-dropdowns" class="chart-dim-dropdowns"></div>
             <div id="q4-svg"></div>
             <div id="q4-legend" class="legend-wrap" style="margin-top: 4px; padding-top: 6px;"></div>
           </div>
@@ -3071,9 +3048,12 @@ def construir_html_dashboard_estandarizado(
       }}
     }}
 
+    let openChartDropdownKey = null;
+
     function closeAllDropdowns() {{
-      document.querySelectorAll('.ms-panel').forEach(p => p.classList.add('hidden'));
+      document.querySelectorAll('.ms-panel, .cf-dd-panel').forEach(p => p.classList.add('hidden'));
       openDropdownKey = null;
+      openChartDropdownKey = null;
     }}
 
     document.addEventListener('click', () => closeAllDropdowns());
@@ -4305,15 +4285,70 @@ def construir_html_dashboard_estandarizado(
     let TOOLTIP_META = {{}};
     let tooltipSeq = 0;
 
-    // Estado del agrupador manual de partidos políticos en "Otros"
-    const SELECTED_PARTIDOS_DESGLOSE = new Set();
-    let PARTIDOS_DESGLOSE_INITIALIZED = false;
-    let GROUP_UNCHECKED_TO_OTROS = true;
-    const PARTY_COALITION_MAP = {{}};
-    for (const r of ALL_ROWS) {{
-      if (r.partido && !PARTY_COALITION_MAP[r.partido]) {{
-        PARTY_COALITION_MAP[r.partido] = r.coalicion || 'Sin Especificar';
+    // Estado de menús desplegables independientes por gráfico (custom, q1, q2, q3, q4)
+    const CHART_IDS = ['custom', 'q1', 'q2', 'q3', 'q4'];
+    const CHART_DIMS = ['partido', 'prov', 'anio', 'camara', 'termino', 'ley', 'parl'];
+    const CF_DIM_META = {{
+      partido: {{ label: 'Partidos', allLabel: 'Todos', canGroupOtros: true, defaultGroupOtros: true, hasSwatch: true }},
+      prov: {{ label: 'Provincias', allLabel: 'Todas', canGroupOtros: true, defaultGroupOtros: false, hasSwatch: false }},
+      anio: {{ label: 'Años', allLabel: 'Todos', canGroupOtros: false, defaultGroupOtros: false, hasSwatch: false }},
+      camara: {{ label: 'Cámaras', allLabel: 'Ambas', canGroupOtros: false, defaultGroupOtros: false, hasSwatch: true }},
+      termino: {{ label: 'Términos', allLabel: 'Todos', canGroupOtros: true, defaultGroupOtros: false, hasSwatch: false }},
+      ley: {{ label: 'Leyes', allLabel: 'Todas', canGroupOtros: true, defaultGroupOtros: false, hasSwatch: false }},
+      parl: {{ label: 'Oradores', allLabel: 'Todos', canGroupOtros: true, defaultGroupOtros: false, hasSwatch: false }}
+    }};
+
+    const ALL_DIM_VALUES = {{
+      partido: [], prov: [], anio: [], camara: [], termino: [], ley: [], parl: []
+    }};
+    const CHART_FILTERS = {{}};
+
+    function getRowRawDimKeys(r, dim) {{
+      if (dim === 'anio') return [String(r.anio)];
+      if (dim === 'prov') return [r.prov || 'No Identificada'];
+      if (dim === 'partido') return [r.partido || 'Sin Especificar'];
+      if (dim === 'camara') return [r.camara || 'Sin Cámara'];
+      if (dim === 'parl') return [r.parl || 'No Identificado'];
+      if (dim === 'ley') return (Array.isArray(r.leyes) && r.leyes.length ? r.leyes : [r.ley || 'Sin ley']);
+      if (dim === 'termino') return (Array.isArray(r.terminos) && r.terminos.length ? r.terminos : []);
+      return ['Total'];
+    }}
+
+    (function initAllChartDimValues() {{
+      const dimCnt = {{
+        partido: {{}}, prov: {{}}, anio: {{}}, camara: {{}}, termino: {{}}, ley: {{}}, parl: {{}}
+      }};
+      for (const r of ALL_ROWS) {{
+        for (const dim of CHART_DIMS) {{
+          for (const v of getRowRawDimKeys(r, dim)) {{
+            dimCnt[dim][v] = (dimCnt[dim][v] || 0) + 1;
+          }}
+        }}
       }}
+      for (const dim of CHART_DIMS) {{
+        const entries = Object.entries(dimCnt[dim]);
+        if (dim === 'anio') {{
+          entries.sort((a, b) => Number(a[0]) - Number(b[0]));
+        }} else {{
+          entries.sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])));
+        }}
+        ALL_DIM_VALUES[dim] = entries.map(e => String(e[0]));
+      }}
+      for (const cid of CHART_IDS) {{
+        CHART_FILTERS[cid] = {{}};
+        for (const dim of CHART_DIMS) {{
+          CHART_FILTERS[cid][dim] = {{
+            selected: new Set(ALL_DIM_VALUES[dim]),
+            groupOtros: Boolean(CF_DIM_META[dim].defaultGroupOtros),
+            search: ''
+          }};
+        }}
+      }}
+    }})();
+
+    function getChartDimState(chartId, dim) {{
+      const cid = CHART_FILTERS[chartId] ? chartId : 'custom';
+      return CHART_FILTERS[cid][dim];
     }}
 
     function getSeriesColor(name, idx) {{
@@ -4337,120 +4372,262 @@ def construir_html_dashboard_estandarizado(
       );
     }}
 
-    function initPartidosDesgloseIfNeeded() {{
-      if (PARTIDOS_DESGLOSE_INITIALIZED) return;
-      for (const r of ALL_ROWS) {{
-        const p = r.partido || 'Sin Especificar';
-        SELECTED_PARTIDOS_DESGLOSE.add(p);
+    function getChartActiveDims(chartId, xAxis, seriesBy) {{
+      const dims = [];
+      const addDim = d => {{
+        if (d && d !== 'none' && CF_DIM_META[d] && !dims.includes(d)) dims.push(d);
+      }};
+      addDim(xAxis);
+      addDim(seriesBy);
+      addDim('partido');
+      addDim('prov');
+      if (chartId === 'custom') {{
+        addDim('anio');
+        addDim('camara');
+      }} else if (chartId === 'q3' || chartId === 'q4') {{
+        addDim('anio');
       }}
-      PARTIDOS_DESGLOSE_INITIALIZED = true;
+      return dims;
     }}
 
-    function getAvailablePartidosCounts(rows, includeInstitutional = true) {{
+    function computeChartDimCounts(chartId, dim, xAxis, seriesBy, excludeNoId) {{
+      const isPerBancaProv = (xAxis === 'prov');
       const counts = {{}};
-      for (const r of rows) {{
-        if (!includeInstitutional && isNoIdActor(r)) continue;
-        const p = r.partido || 'Sin Especificar';
-        counts[p] = (counts[p] || 0) + 1;
-      }}
-      return Object.entries(counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-    }}
-
-    function renderPartyGroupingPanel() {{
-      initPartidosDesgloseIfNeeded();
-      const listEl = document.getElementById('party-grouping-list');
-      const sumEl = document.getElementById('party-grouping-summary');
-      const groupCb = document.getElementById('cb-group-otros');
-      if (groupCb) groupCb.checked = GROUP_UNCHECKED_TO_OTROS;
-      if (!listEl) return;
-
-      const excludeInst = Boolean(document.getElementById('cb-exclude-noid')?.checked);
-      const sorted = getAvailablePartidosCounts(filteredRows, !excludeInst);
-      let checkedCnt = 0;
-      let otrosCnt = 0;
-      let otrosInts = 0;
-
-      listEl.innerHTML = sorted.map(([p, cnt], idx) => {{
-        const isChecked = SELECTED_PARTIDOS_DESGLOSE.has(p);
-        if (isChecked) checkedCnt++;
-        else {{
-          otrosCnt++;
-          otrosInts += cnt;
+      for (const r of filteredRows) {{
+        if (excludeNoId && isNoIdActor(r)) continue;
+        if (isPerBancaProv && excludeNoId && !BANCAS_DIP[r.prov]) continue;
+        for (const v of getRowRawDimKeys(r, dim)) {{
+          const sv = String(v);
+          counts[sv] = (counts[sv] || 0) + 1;
         }}
-        const col = getSeriesColor(p, idx);
-        const cls = isChecked ? 'party-pill-check' : 'party-pill-check is-otros';
-        const badgeOtros = !isChecked && GROUP_UNCHECKED_TO_OTROS ? ' → Otros' : '';
-        return `
-          <label class="${{cls}}" title="${{isChecked ? 'Desmarcar para agrupar en Otros' : 'Marcar para ver desglosado'}}">
-            <input type="checkbox" ${{isChecked ? 'checked' : ''}} onchange="togglePartidoDesglose('${{escapeHtml(p)}}')" />
-            <span class="party-swatch-dot" style="background:${{isChecked ? col : '#94a3b8'}};"></span>
-            <span>${{escapeHtml(p)}}</span>
-            <span class="mono" style="font-size:10px;color:var(--text-muted);">(${{cnt}}${{badgeOtros}})</span>
-          </label>`;
-      }}).join('');
-
-      if (sumEl) {{
-        sumEl.textContent = otrosCnt > 0
-          ? `${{checkedCnt}} desglosados · ${{otrosCnt}} en «Otros» (${{otrosInts.toLocaleString('es-AR')}} ints.)`
-          : `${{checkedCnt}} de ${{sorted.length}} partidos desglosados`;
       }}
-    }}
-
-    function togglePartidoDesglose(partidoName) {{
-      initPartidosDesgloseIfNeeded();
-      if (SELECTED_PARTIDOS_DESGLOSE.has(partidoName)) {{
-        SELECTED_PARTIDOS_DESGLOSE.delete(partidoName);
+      const entries = Object.entries(counts);
+      if (dim === 'anio') {{
+        entries.sort((a, b) => Number(a[0]) - Number(b[0]));
       }} else {{
-        SELECTED_PARTIDOS_DESGLOSE.add(partidoName);
+        entries.sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])));
       }}
-      renderPartyGroupingPanel();
-      renderChartsTab();
+      return entries;
     }}
 
-    function onGroupOtrosToggle() {{
-      GROUP_UNCHECKED_TO_OTROS = Boolean(document.getElementById('cb-group-otros')?.checked);
-      renderPartyGroupingPanel();
-      renderChartsTab();
+    function formatChartDdBtnLabel(chartId, dim, availEntries, onAxisOrSeries) {{
+      const st = getChartDimState(chartId, dim);
+      const meta = CF_DIM_META[dim];
+      const availKeys = availEntries.map(e => String(e[0]));
+      const totalAvail = availKeys.length;
+      const checkedAvail = availKeys.filter(k => st.selected.has(k)).length;
+
+      if (checkedAvail === totalAvail && totalAvail > 0) {{
+        return {{
+          text: `${{meta.label}}: ${{meta.allLabel}} (${{totalAvail}})`,
+          filtered: false
+        }};
+      }}
+      const suffixOtros = (onAxisOrSeries && meta.canGroupOtros && st.groupOtros && checkedAvail < totalAvail)
+        ? ' + Otros'
+        : '';
+      return {{
+        text: `${{meta.label}}: ${{checkedAvail}}/${{totalAvail}}${{suffixOtros}}`,
+        filtered: true
+      }};
     }}
 
-    function setPresetPartidosDesglose(mode) {{
-      initPartidosDesgloseIfNeeded();
-      const sorted = getAvailablePartidosCounts(filteredRows, true);
-      SELECTED_PARTIDOS_DESGLOSE.clear();
+    function renderChartDropdownBar(containerId, chartId, cfg) {{
+      const wrap = document.getElementById(containerId);
+      if (!wrap) return;
+      const xAxis = cfg.xAxis || 'anio';
+      const seriesBy = (cfg.seriesBy && cfg.seriesBy !== xAxis) ? cfg.seriesBy : 'none';
+      const excludeNoId = Boolean(cfg.excludeNoId);
+      const dims = getChartActiveDims(chartId, xAxis, seriesBy);
+      const prevOpen = openChartDropdownKey;
 
-      if (mode === 'all') {{
-        sorted.forEach(([p]) => SELECTED_PARTIDOS_DESGLOSE.add(p));
-      }} else if (mode === 'top7') {{
-        const nonInst = sorted.filter(([p]) => p !== 'Poder Ejecutivo Nacional' && p !== 'Autoridad de Cámara / Secretaría' && p !== 'No Identificado');
-        nonInst.slice(0, 7).forEach(([p]) => SELECTED_PARTIDOS_DESGLOSE.add(p));
-      }} else if (mode === 'radicales') {{
-        sorted.forEach(([p]) => {{
-          const low = p.toLowerCase();
-          if (low.includes('radical') || low.includes('bloquista') || low.includes('lencinista') || low.includes('unificada') || low.includes('concurrencista') || low.includes('situacionista')) {{
-            SELECTED_PARTIDOS_DESGLOSE.add(p);
-          }}
-        }});
-      }} else if (mode === 'concordancia') {{
-        sorted.forEach(([p]) => {{
-          const co = (PARTY_COALITION_MAP[p] || '').toLowerCase();
-          const low = p.toLowerCase();
-          if (co.includes('concordancia') || low.includes('conservador') || low.includes('demócrata nacional') || low.includes('antipersonalista')) {{
-            SELECTED_PARTIDOS_DESGLOSE.add(p);
-          }}
-        }});
-      }} else if (mode === 'provinciales') {{
-        sorted.forEach(([p]) => {{
-          const co = (PARTY_COALITION_MAP[p] || '').toLowerCase();
-          if (co.includes('provincial') || co.includes('radicalismos provinciales')) {{
-            SELECTED_PARTIDOS_DESGLOSE.add(p);
-          }}
-        }});
-      }} else if (mode === 'none') {{
-        // Quedan todos desmarcados (100% agrupados en Otros) para elegir a mano
+      wrap.innerHTML = '';
+      dims.forEach((dim, dIdx) => {{
+        const ddKey = chartId + '|' + dim;
+        const st = getChartDimState(chartId, dim);
+        const meta = CF_DIM_META[dim];
+        const onAxisOrSeries = (dim === xAxis || dim === seriesBy);
+        const availEntries = computeChartDimCounts(chartId, dim, xAxis, seriesBy, excludeNoId);
+        const lblInfo = formatChartDdBtnLabel(chartId, dim, availEntries, onAxisOrSeries);
+        const isOpen = (prevOpen === ddKey);
+        const alignRight = (chartId === 'q2' || chartId === 'q4') && dIdx >= Math.max(1, dims.length - 2);
+
+        const ddWrap = document.createElement('div');
+        ddWrap.className = 'cf-dd-wrap';
+        ddWrap.id = `cf-wrap-${{chartId}}-${{dim}}`;
+        ddWrap.onclick = e => e.stopPropagation();
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'cf-dd-btn' + (lblInfo.filtered ? ' is-filtered' : '');
+        btn.id = `cf-btn-${{chartId}}-${{dim}}`;
+        btn.innerHTML = `<span id="cf-lbl-${{chartId}}-${{dim}}">${{escapeHtml(lblInfo.text)}}</span><span class="ms-caret">▾</span>`;
+        btn.onclick = e => toggleChartDropdown(chartId, dim, e);
+
+        const panel = document.createElement('div');
+        panel.className = 'cf-dd-panel' + (alignRight ? ' align-right' : '') + (isOpen ? '' : ' hidden');
+        panel.id = `cf-panel-${{chartId}}-${{dim}}`;
+        panel.onclick = e => e.stopPropagation();
+
+        const topBar = document.createElement('div');
+        topBar.className = 'ms-top-bar';
+        if (availEntries.length > 5) {{
+          const sInp = document.createElement('input');
+          sInp.type = 'text';
+          sInp.className = 'ms-search';
+          sInp.id = `cf-search-${{chartId}}-${{dim}}`;
+          sInp.placeholder = `Buscar ${{meta.label.toLowerCase()}}...`;
+          sInp.value = st.search || '';
+          sInp.oninput = () => {{
+            st.search = sInp.value || '';
+            renderChartDimOptions(chartId, dim, xAxis, seriesBy, excludeNoId);
+          }};
+          topBar.appendChild(sInp);
+        }}
+
+        const actRow = document.createElement('div');
+        actRow.className = 'ms-actions';
+        const btnAll = document.createElement('button');
+        btnAll.type = 'button';
+        btnAll.className = 'ms-action-link';
+        btnAll.textContent = 'Marcar todos';
+        btnAll.onclick = () => selectAllChartDim(chartId, dim, true, xAxis, seriesBy, excludeNoId);
+
+        const btnNone = document.createElement('button');
+        btnNone.type = 'button';
+        btnNone.className = 'ms-action-link';
+        btnNone.textContent = 'Desmarcar todos';
+        btnNone.onclick = () => selectAllChartDim(chartId, dim, false, xAxis, seriesBy, excludeNoId);
+
+        actRow.appendChild(btnAll);
+        actRow.appendChild(btnNone);
+        topBar.appendChild(actRow);
+        panel.appendChild(topBar);
+
+        if (meta.canGroupOtros && onAxisOrSeries) {{
+          const otrosLbl = document.createElement('label');
+          otrosLbl.className = 'cf-dd-otros-bar';
+          const otrosCb = document.createElement('input');
+          otrosCb.type = 'checkbox';
+          otrosCb.id = `cf-otros-${{chartId}}-${{dim}}`;
+          otrosCb.checked = Boolean(st.groupOtros);
+          otrosCb.onchange = () => {{
+            st.groupOtros = Boolean(otrosCb.checked);
+            refreshChartAfterDropdownChange(chartId, dim, xAxis, seriesBy, excludeNoId);
+          }};
+          const otrosSpan = document.createElement('span');
+          otrosSpan.textContent = 'Agrupar desmarcados en «Otros»';
+          otrosLbl.appendChild(otrosCb);
+          otrosLbl.appendChild(otrosSpan);
+          panel.appendChild(otrosLbl);
+        }}
+
+        const optsDiv = document.createElement('div');
+        optsDiv.className = 'ms-options';
+        optsDiv.id = `cf-opts-${{chartId}}-${{dim}}`;
+        panel.appendChild(optsDiv);
+
+        ddWrap.appendChild(btn);
+        ddWrap.appendChild(panel);
+        wrap.appendChild(ddWrap);
+
+        renderChartDimOptions(chartId, dim, xAxis, seriesBy, excludeNoId);
+      }});
+    }}
+
+    function renderChartDimOptions(chartId, dim, xAxis, seriesBy, excludeNoId) {{
+      const optsEl = document.getElementById(`cf-opts-${{chartId}}-${{dim}}`);
+      if (!optsEl) return;
+      const st = getChartDimState(chartId, dim);
+      const meta = CF_DIM_META[dim];
+      const onAxisOrSeries = (dim === xAxis || dim === seriesBy);
+      const allAvail = computeChartDimCounts(chartId, dim, xAxis, seriesBy, excludeNoId);
+      const q = normalizeTextJS(st.search || '');
+      const shown = q ? allAvail.filter(([k]) => normalizeTextJS(k).includes(q)) : allAvail;
+
+      const btnEl = document.getElementById(`cf-btn-${{chartId}}-${{dim}}`);
+      const lblEl = document.getElementById(`cf-lbl-${{chartId}}-${{dim}}`);
+      if (btnEl && lblEl) {{
+        const lblInfo = formatChartDdBtnLabel(chartId, dim, allAvail, onAxisOrSeries);
+        lblEl.textContent = lblInfo.text;
+        btnEl.classList.toggle('is-filtered', lblInfo.filtered);
       }}
 
-      renderPartyGroupingPanel();
-      renderChartsTab();
+      optsEl.innerHTML = '';
+      if (shown.length === 0) {{
+        optsEl.innerHTML = '<div style="padding:10px;font-size:11px;color:var(--text-muted);text-align:center;">Sin coincidencias</div>';
+        return;
+      }}
+
+      shown.forEach(([k, cnt], idx) => {{
+        const sk = String(k);
+        const isChecked = st.selected.has(sk);
+        const row = document.createElement('label');
+        row.className = 'ms-opt' + (isChecked ? ' checked' : '');
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = isChecked;
+        cb.onchange = () => {{
+          if (cb.checked) st.selected.add(sk);
+          else st.selected.delete(sk);
+          refreshChartAfterDropdownChange(chartId, dim, xAxis, seriesBy, excludeNoId);
+        }};
+        row.appendChild(cb);
+
+        if (meta.hasSwatch) {{
+          const sw = document.createElement('span');
+          sw.className = 'cf-swatch-dot';
+          sw.style.background = isChecked ? getSeriesColor(sk, idx) : '#94a3b8';
+          row.appendChild(sw);
+        }}
+
+        const lbl = document.createElement('span');
+        lbl.className = 'ms-opt-label';
+        lbl.title = sk;
+        lbl.textContent = sk;
+        row.appendChild(lbl);
+
+        const badge = document.createElement('span');
+        badge.className = 'ms-opt-cnt mono';
+        const suffix = (!isChecked && onAxisOrSeries && meta.canGroupOtros && st.groupOtros) ? ' → Otros' : '';
+        badge.textContent = cnt.toLocaleString('es-AR') + suffix;
+        row.appendChild(badge);
+
+        optsEl.appendChild(row);
+      }});
+    }}
+
+    function toggleChartDropdown(chartId, dim, evt) {{
+      if (evt) evt.stopPropagation();
+      const ddKey = chartId + '|' + dim;
+      const targetPanel = document.getElementById(`cf-panel-${{chartId}}-${{dim}}`);
+      if (!targetPanel) return;
+      const isOpen = !targetPanel.classList.contains('hidden');
+      closeAllDropdowns();
+      if (!isOpen) {{
+        targetPanel.classList.remove('hidden');
+        openChartDropdownKey = ddKey;
+        const sInp = document.getElementById(`cf-search-${{chartId}}-${{dim}}`);
+        if (sInp) sInp.focus();
+      }}
+    }}
+
+    function selectAllChartDim(chartId, dim, checked, xAxis, seriesBy, excludeNoId) {{
+      const st = getChartDimState(chartId, dim);
+      const q = normalizeTextJS(st.search || '');
+      const avail = computeChartDimCounts(chartId, dim, xAxis, seriesBy, excludeNoId);
+      for (const [k] of avail) {{
+        const sk = String(k);
+        if (q && !normalizeTextJS(sk).includes(q)) continue;
+        if (checked) st.selected.add(sk);
+        else st.selected.delete(sk);
+      }}
+      refreshChartAfterDropdownChange(chartId, dim, xAxis, seriesBy, excludeNoId);
+    }}
+
+    function refreshChartAfterDropdownChange(chartId, dim, xAxis, seriesBy, excludeNoId) {{
+      renderChartDimOptions(chartId, dim, xAxis, seriesBy, excludeNoId);
+      renderSingleChartById(chartId);
     }}
 
     function formatMetricVal(val, metric, compactAxis = false) {{
@@ -4469,24 +4646,43 @@ def construir_html_dashboard_estandarizado(
       return Math.round(val).toLocaleString('es-AR');
     }}
 
-    function getDimKeys(r, dim) {{
-      if (dim === 'anio') return [String(r.anio)];
-      if (dim === 'prov') return [r.prov || 'No Identificada'];
-      if (dim === 'partido') {{
-        initPartidosDesgloseIfNeeded();
-        const rawP = r.partido || 'Sin Especificar';
-        if (SELECTED_PARTIDOS_DESGLOSE.has(rawP)) return [rawP];
-        if (GROUP_UNCHECKED_TO_OTROS) return ['Otros'];
-        return [];
+    function getDimKeysForChart(r, dim, chartId) {{
+      const st = getChartDimState(chartId, dim);
+      const meta = CF_DIM_META[dim];
+      const rawKeys = getRowRawDimKeys(r, dim);
+      if (!rawKeys.length) return [];
+      const kept = [];
+      let hasUnchecked = false;
+      for (const rk of rawKeys) {{
+        const sv = String(rk);
+        if (st.selected.has(sv)) {{
+          kept.push(sv);
+        }} else {{
+          hasUnchecked = true;
+        }}
       }}
-      if (dim === 'camara') return [r.camara || 'Sin Cámara'];
-      if (dim === 'parl') return [r.parl || 'No Identificado'];
-      if (dim === 'ley') return (Array.isArray(r.leyes) && r.leyes.length ? r.leyes : [r.ley || 'Sin ley']);
-      if (dim === 'termino') return (Array.isArray(r.terminos) && r.terminos.length ? r.terminos : []);
-      return ['Total'];
+      if (hasUnchecked && meta && meta.canGroupOtros && st.groupOtros) {{
+        if (!kept.includes('Otros') && (rawKeys.length === 1 || kept.length === 0)) {{
+          kept.push('Otros');
+        }}
+      }}
+      return kept;
+    }}
+
+    function rowPassesChartSecondaryFilters(r, chartId, xAxis, seriesBy) {{
+      for (const dim of CHART_DIMS) {{
+        if (dim === xAxis || dim === seriesBy) continue;
+        const st = getChartDimState(chartId, dim);
+        const univ = ALL_DIM_VALUES[dim] || [];
+        if (st.selected.size >= univ.length) continue;
+        const rawKeys = getRowRawDimKeys(r, dim);
+        if (!rawKeys.some(k => st.selected.has(String(k)))) return false;
+      }}
+      return true;
     }}
 
     function aggregateChartData(rows, cfg) {{
+      const chartId = cfg.chartId || 'custom';
       const metric = cfg.metric || 'ints';
       const xAxis = cfg.xAxis || 'anio';
       let seriesBy = cfg.seriesBy || 'none';
@@ -4507,6 +4703,8 @@ def construir_html_dashboard_estandarizado(
       }} else if (xAxis === 'prov' && excludeNoId) {{
         workRows = workRows.filter(r => Boolean(BANCAS_DIP[r.prov]));
       }}
+
+      workRows = workRows.filter(r => rowPassesChartSecondaryFilters(r, chartId, xAxis, seriesBy));
 
       // Estructura: acc[xKey][sKey] = {{ ints, pals, menc, wInts, wPals, otrosDetalle }}
       const acc = {{}};
@@ -4535,9 +4733,9 @@ def construir_html_dashboard_estandarizado(
       }};
 
       for (const r of workRows) {{
-        const xKeys = getDimKeys(r, xAxis);
+        const xKeys = getDimKeysForChart(r, xAxis, chartId);
         if (!xKeys.length) continue;
-        const sKeys = seriesBy === 'none' ? ['Total'] : getDimKeys(r, seriesBy);
+        const sKeys = seriesBy === 'none' ? ['Total'] : getDimKeysForChart(r, seriesBy, chartId);
         if (!sKeys.length) continue;
 
         const palsRow = r.pals || 0;
@@ -4583,19 +4781,20 @@ def construir_html_dashboard_estandarizado(
       // Orden de categorías X (colocando 'Otros' siempre al final)
       let categories = Object.keys(acc);
       if (xAxis === 'anio') {{
+        const stAnio = getChartDimState(chartId, 'anio');
         if (SELECTED.anio.size === 0 && !dateFrom && !dateTo) {{
           const fullYears = [];
-          for (let y = 1929; y <= 1939; y++) fullYears.push(String(y));
+          for (let y = 1929; y <= 1939; y++) {{
+            if (stAnio.selected.has(String(y))) fullYears.push(String(y));
+          }}
           categories = fullYears;
         }} else {{
           categories.sort((a, b) => Number(a) - Number(b));
         }}
       }} else {{
         categories.sort((a, b) => {{
-          if (xAxis === 'partido') {{
-            if (a === 'Otros' && b !== 'Otros') return 1;
-            if (b === 'Otros' && a !== 'Otros') return -1;
-          }}
+          if (a === 'Otros' && b !== 'Otros') return 1;
+          if (b === 'Otros' && a !== 'Otros') return -1;
           return (xTotals[b] || 0) - (xTotals[a] || 0) || a.localeCompare(b);
         }});
         if (topN > 0 && xAxis !== 'partido' && categories.length > topN) {{
@@ -4611,10 +4810,8 @@ def construir_html_dashboard_estandarizado(
         seriesList = Object.keys(sTotals).sort((a, b) => Number(a) - Number(b));
       }} else {{
         const sortedS = Object.keys(sTotals).sort((a, b) => {{
-          if (seriesBy === 'partido') {{
-            if (a === 'Otros' && b !== 'Otros') return 1;
-            if (b === 'Otros' && a !== 'Otros') return -1;
-          }}
+          if (a === 'Otros' && b !== 'Otros') return 1;
+          if (b === 'Otros' && a !== 'Otros') return -1;
           return (sTotals[b] || 0) - (sTotals[a] || 0) || a.localeCompare(b);
         }});
         const maxSeries = cfg.maxSeries || 7;
@@ -5166,6 +5363,7 @@ def construir_html_dashboard_estandarizado(
 
     function getBuilderConfig() {{
       return {{
+        chartId: 'custom',
         metric: document.getElementById('cb-metric')?.value || 'ints',
         xAxis: document.getElementById('cb-xaxis')?.value || 'anio',
         seriesBy: document.getElementById('cb-series')?.value || 'camara',
@@ -5193,7 +5391,6 @@ def construir_html_dashboard_estandarizado(
       hiddenCustomSeries.clear();
       lastChartAxisSignature = p.xAxis + '|' + p.seriesBy;
       lastXAxisVal = p.xAxis;
-      renderPartyGroupingPanel();
       renderCustomChart(p.title);
     }}
 
@@ -5216,18 +5413,20 @@ def construir_html_dashboard_estandarizado(
         hiddenCustomSeries.clear();
         lastChartAxisSignature = sig;
       }}
-      renderPartyGroupingPanel();
       renderCustomChart();
     }}
 
     function toggleCustomSeries(seriesName) {{
       if (hiddenCustomSeries.has(seriesName)) hiddenCustomSeries.delete(seriesName);
       else hiddenCustomSeries.add(seriesName);
-      renderCustomChart();
+      renderCustomChart(null, true);
     }}
 
-    function renderCustomChart(overrideTitle = null) {{
+    function renderCustomChart(overrideTitle = null, skipDropdownRebuild = false) {{
       const cfg = getBuilderConfig();
+      if (!skipDropdownRebuild) {{
+        renderChartDropdownBar('custom-chart-dropdowns', 'custom', cfg);
+      }}
       const agg = aggregateChartData(filteredRows, cfg);
       LAST_CUSTOM_CHART_DATA = agg;
 
@@ -5272,76 +5471,94 @@ def construir_html_dashboard_estandarizado(
       btn.textContent = isHidden ? 'Ocultar tabla de datos' : 'Ver tabla de datos';
     }}
 
+    function getCoreChartConfig(cardNum) {{
+      if (cardNum === 1) {{
+        const s = document.getElementById('q1-sel')?.value || 'camara';
+        return {{
+          chartId: 'q1', metric: 'ints', xAxis: 'anio', seriesBy: s,
+          chartType: 'stacked_bar', topN: '0', excludeNoId: (s === 'partido' || s === 'prov'),
+          svgHeight: 265
+        }};
+      }}
+      if (cardNum === 2) {{
+        const s = document.getElementById('q2-sel')?.value || 'camara';
+        return {{
+          chartId: 'q2', metric: 'pals', xAxis: 'anio', seriesBy: s,
+          chartType: 'stacked_bar', topN: '0', excludeNoId: (s === 'partido' || s === 'prov'),
+          svgHeight: 265
+        }};
+      }}
+      if (cardNum === 3) {{
+        const s = document.getElementById('q3-sel')?.value || 'ints_banca';
+        const cfgMap = {{
+          ints_banca: {{ metric: 'ints_banca', seriesBy: 'partido' }},
+          pals_banca: {{ metric: 'pals_banca', seriesBy: 'partido' }},
+          ints_partido: {{ metric: 'ints', seriesBy: 'partido' }},
+          pals_partido: {{ metric: 'pals', seriesBy: 'partido' }},
+          ints_camara: {{ metric: 'ints_banca', seriesBy: 'camara' }}
+        }};
+        const picked = cfgMap[s] || cfgMap.ints_banca;
+        return {{
+          chartId: 'q3', metric: picked.metric, xAxis: 'prov', seriesBy: picked.seriesBy,
+          chartType: 'horiz_bar', topN: '0', excludeNoId: true, svgHeight: 295
+        }};
+      }}
+      const s = document.getElementById('q4-sel')?.value || 'ints_prov';
+      const cfgMap4 = {{
+        ints_prov: {{ metric: 'ints', xAxis: 'partido', seriesBy: 'prov', chartType: 'horiz_bar' }},
+        pals_prov: {{ metric: 'pals', xAxis: 'partido', seriesBy: 'prov', chartType: 'horiz_bar' }},
+        ints_camara: {{ metric: 'ints', xAxis: 'partido', seriesBy: 'camara', chartType: 'horiz_bar' }},
+        ints_anio: {{ metric: 'ints', xAxis: 'anio', seriesBy: 'partido', chartType: 'line' }}
+      }};
+      const picked4 = cfgMap4[s] || cfgMap4.ints_prov;
+      return {{
+        chartId: 'q4', metric: picked4.metric, xAxis: picked4.xAxis, seriesBy: picked4.seriesBy,
+        chartType: picked4.chartType, topN: '0', excludeNoId: true, svgHeight: 295
+      }};
+    }}
+
+    function renderCoreChart(cardNum, rebuildDropdowns = true) {{
+      const cfg = getCoreChartConfig(cardNum);
+      if (rebuildDropdowns) {{
+        renderChartDropdownBar(`q${{cardNum}}-dropdowns`, cfg.chartId, cfg);
+      }}
+      const agg = aggregateChartData(filteredRows, cfg);
+      renderSVGChart(
+        document.getElementById(`q${{cardNum}}-svg`),
+        document.getElementById(`q${{cardNum}}-legend`),
+        agg,
+        {{ width: 560, height: cfg.svgHeight, compact: true, chartType: cfg.chartType }}
+      );
+    }}
+
+    function renderSingleChartById(chartId) {{
+      if (chartId === 'custom') {{
+        renderCustomChart(null, true);
+      }} else if (chartId.startsWith('q')) {{
+        const num = parseInt(chartId.slice(1), 10);
+        if (num >= 1 && num <= 4) renderCoreChart(num, false);
+      }}
+    }}
+
     function renderFourCoreCharts() {{
-      // Card 1: N° Intervenciones por Año
-      const q1Sel = document.getElementById('q1-sel')?.value || 'camara';
-      const agg1 = aggregateChartData(filteredRows, {{
-        metric: 'ints', xAxis: 'anio', seriesBy: q1Sel, chartType: 'stacked_bar', topN: '0',
-        excludeNoId: (q1Sel === 'partido' || q1Sel === 'prov')
-      }});
-      renderSVGChart(document.getElementById('q1-svg'), document.getElementById('q1-legend'), agg1, {{
-        width: 560, height: 265, compact: true,
-        chartType: q1Sel === 'none' ? 'grouped_bar' : 'stacked_bar'
-      }});
-
-      // Card 2: N° Palabras por Año
-      const q2Sel = document.getElementById('q2-sel')?.value || 'camara';
-      const agg2 = aggregateChartData(filteredRows, {{
-        metric: 'pals', xAxis: 'anio', seriesBy: q2Sel, chartType: 'stacked_bar', topN: '0',
-        excludeNoId: (q2Sel === 'partido' || q2Sel === 'prov')
-      }});
-      renderSVGChart(document.getElementById('q2-svg'), document.getElementById('q2-legend'), agg2, {{
-        width: 560, height: 265, compact: true,
-        chartType: q2Sel === 'none' ? 'grouped_bar' : 'stacked_bar'
-      }});
-
-      // Card 3: Por Provincia (Per-capitalizada por diputados por defecto)
-      const q3Sel = document.getElementById('q3-sel')?.value || 'ints_banca';
-      let q3Cfg = {{ metric: 'ints_banca', xAxis: 'prov', seriesBy: 'partido', chartType: 'horiz_bar', topN: '0', excludeNoId: true }};
-      if (q3Sel === 'pals_banca') q3Cfg = {{ metric: 'pals_banca', xAxis: 'prov', seriesBy: 'partido', chartType: 'horiz_bar', topN: '0', excludeNoId: true }};
-      else if (q3Sel === 'ints_partido') q3Cfg = {{ metric: 'ints', xAxis: 'prov', seriesBy: 'partido', chartType: 'horiz_bar', topN: '0', excludeNoId: true }};
-      else if (q3Sel === 'pals_partido') q3Cfg = {{ metric: 'pals', xAxis: 'prov', seriesBy: 'partido', chartType: 'horiz_bar', topN: '0', excludeNoId: true }};
-      else if (q3Sel === 'ints_camara') q3Cfg = {{ metric: 'ints_banca', xAxis: 'prov', seriesBy: 'camara', chartType: 'horiz_bar', topN: '0', excludeNoId: true }};
-      const agg3 = aggregateChartData(filteredRows, q3Cfg);
-      renderSVGChart(document.getElementById('q3-svg'), document.getElementById('q3-legend'), agg3, {{
-        width: 560, height: 295, compact: true, chartType: 'horiz_bar'
-      }});
-
-      // Card 4: Por Partido Político (sin recorte oculto; responde al agrupador manual en "Otros")
-      const q4Sel = document.getElementById('q4-sel')?.value || 'ints_prov';
-      let q4Cfg = {{ metric: 'ints', xAxis: 'partido', seriesBy: 'prov', chartType: 'horiz_bar', topN: '0', excludeNoId: true }};
-      if (q4Sel === 'pals_prov') q4Cfg = {{ metric: 'pals', xAxis: 'partido', seriesBy: 'prov', chartType: 'horiz_bar', topN: '0', excludeNoId: true }};
-      else if (q4Sel === 'ints_camara') q4Cfg = {{ metric: 'ints', xAxis: 'partido', seriesBy: 'camara', chartType: 'horiz_bar', topN: '0', excludeNoId: true }};
-      else if (q4Sel === 'ints_anio') q4Cfg = {{ metric: 'ints', xAxis: 'anio', seriesBy: 'partido', chartType: 'line', topN: '0', excludeNoId: true }};
-      const agg4 = aggregateChartData(filteredRows, q4Cfg);
-      renderSVGChart(document.getElementById('q4-svg'), document.getElementById('q4-legend'), agg4, {{
-        width: 560, height: 295, compact: true, chartType: q4Cfg.chartType
-      }});
+      for (let i = 1; i <= 4; i++) {{
+        renderCoreChart(i, true);
+      }}
     }}
 
     function promoteCoreChart(cardNum) {{
-      let cfg = null;
-      if (cardNum === 1) {{
-        const s = document.getElementById('q1-sel')?.value || 'camara';
-        cfg = {{ metric: 'ints', xAxis: 'anio', seriesBy: s, chartType: s === 'none' ? 'grouped_bar' : 'stacked_bar', topN: '0', excludeNoId: (s === 'partido' || s === 'prov') }};
-      }} else if (cardNum === 2) {{
-        const s = document.getElementById('q2-sel')?.value || 'camara';
-        cfg = {{ metric: 'pals', xAxis: 'anio', seriesBy: s, chartType: s === 'none' ? 'grouped_bar' : 'stacked_bar', topN: '0', excludeNoId: (s === 'partido' || s === 'prov') }};
-      }} else if (cardNum === 3) {{
-        const s = document.getElementById('q3-sel')?.value || 'ints_banca';
-        if (s === 'pals_banca') cfg = {{ metric: 'pals_banca', xAxis: 'prov', seriesBy: 'partido', chartType: 'horiz_bar', topN: '0', excludeNoId: true }};
-        else if (s === 'ints_partido') cfg = {{ metric: 'ints', xAxis: 'prov', seriesBy: 'partido', chartType: 'horiz_bar', topN: '0', excludeNoId: true }};
-        else if (s === 'pals_partido') cfg = {{ metric: 'pals', xAxis: 'prov', seriesBy: 'partido', chartType: 'horiz_bar', topN: '0', excludeNoId: true }};
-        else if (s === 'ints_camara') cfg = {{ metric: 'ints_banca', xAxis: 'prov', seriesBy: 'camara', chartType: 'horiz_bar', topN: '0', excludeNoId: true }};
-        else cfg = {{ metric: 'ints_banca', xAxis: 'prov', seriesBy: 'partido', chartType: 'horiz_bar', topN: '0', excludeNoId: true }};
-      }} else if (cardNum === 4) {{
-        const s = document.getElementById('q4-sel')?.value || 'ints_prov';
-        if (s === 'pals_prov') cfg = {{ metric: 'pals', xAxis: 'partido', seriesBy: 'prov', chartType: 'horiz_bar', topN: '0', excludeNoId: true }};
-        else if (s === 'ints_camara') cfg = {{ metric: 'ints', xAxis: 'partido', seriesBy: 'camara', chartType: 'horiz_bar', topN: '0', excludeNoId: true }};
-        else if (s === 'ints_anio') cfg = {{ metric: 'ints', xAxis: 'anio', seriesBy: 'partido', chartType: 'line', topN: '0', excludeNoId: true }};
-        else cfg = {{ metric: 'ints', xAxis: 'partido', seriesBy: 'prov', chartType: 'horiz_bar', topN: '0', excludeNoId: true }};
-      }}
+      const cfg = getCoreChartConfig(cardNum);
       if (!cfg) return;
+      const srcMap = CHART_FILTERS[cfg.chartId];
+      if (srcMap && CHART_FILTERS.custom) {{
+        for (const dim of CHART_DIMS) {{
+          CHART_FILTERS.custom[dim] = {{
+            selected: new Set(srcMap[dim].selected),
+            groupOtros: Boolean(srcMap[dim].groupOtros),
+            search: ''
+          }};
+        }}
+      }}
       document.getElementById('cb-metric').value = cfg.metric;
       document.getElementById('cb-xaxis').value = cfg.xAxis;
       document.getElementById('cb-series').value = cfg.seriesBy;
@@ -5356,7 +5573,6 @@ def construir_html_dashboard_estandarizado(
     function renderChartsTab() {{
       TOOLTIP_META = {{}};
       tooltipSeq = 0;
-      renderPartyGroupingPanel();
       renderCustomChart();
       renderFourCoreCharts();
     }}

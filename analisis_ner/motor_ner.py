@@ -74,13 +74,32 @@ except ImportError:
 USAR_QWEN_DESAMBIGUACION = False
 EVALUAR_POSTURA_ABSA_CON_QWEN = False
 
-QWEN_API_KEYS = [
-    os.getenv("QWEN_API_KEY_1", "TU_API_KEY_1"),
-    os.getenv("QWEN_API_KEY_2", "TU_API_KEY_2"),
-    os.getenv("QWEN_API_KEY_3", "TU_API_KEY_3"),
-]
-QWEN_BASE_URL = os.getenv("QWEN_BASE_URL", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1")
-QWEN_MODEL = os.getenv("QWEN_MODEL", "qwen-plus")
+try:
+    from curacion_intervenciones.groq_qwen_pool import (
+        cargar_qwen_api_keys as _cargar_qwen_keys,
+        resolver_config_qwen as _resolver_qwen_cfg,
+        limpiar_tags_think as _limpiar_tags_think,
+    )
+    QWEN_API_KEYS = _cargar_qwen_keys()
+    QWEN_BASE_URL, QWEN_MODEL = _resolver_qwen_cfg(QWEN_API_KEYS, validar_en_servidor=False)
+except Exception:
+    def _limpiar_tags_think(t: str) -> str:
+        return re.sub(r"<think>.*?</think>", "", t or "", flags=re.DOTALL | re.IGNORECASE).strip()
+
+    QWEN_API_KEYS = [
+        v for k, v in sorted(os.environ.items())
+        if (k.startswith("QWEN_API_KEY") or k.startswith("GROQ_API_KEY"))
+        and v and not v.startswith("TU_API_KEY")
+    ]
+    _usa_groq = any(k.startswith("gsk_") for k in QWEN_API_KEYS)
+    QWEN_BASE_URL = os.getenv(
+        "QWEN_BASE_URL",
+        "https://api.groq.com/openai/v1" if _usa_groq else "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+    )
+    QWEN_MODEL = os.getenv(
+        "QWEN_MODEL",
+        "qwen/qwen3.8-27b" if _usa_groq else "qwen-plus",
+    )
 
 
 class QwenClientPool:
@@ -90,6 +109,7 @@ class QwenClientPool:
         self.clientes = [OpenAI(api_key=k, base_url=base_url) for k in keys_validas]
         self.ciclo_clientes = cycle(self.clientes) if self.clientes else None
         self.model = model
+        self.es_groq = "groq.com" in (base_url or "").lower()
 
     def analizar_mencion(self, nombre_entidad: str, contexto: str, evaluar_absa: bool = False) -> Dict:
         score_lex, postura_lex = evaluar_polaridad_y_postura_1930(contexto, aspecto=nombre_entidad)
@@ -115,7 +135,7 @@ class QwenClientPool:
         for _ in range(len(self.clientes) * 2):
             cliente = next(self.ciclo_clientes)
             try:
-                resp = cliente.chat.completions.create(
+                kwargs = dict(
                     model=self.model,
                     messages=[
                         {"role": "system", "content": prompt_sistema},
@@ -124,7 +144,11 @@ class QwenClientPool:
                     temperature=0.0,
                     response_format={"type": "json_object"}
                 )
-                datos = json.loads(resp.choices[0].message.content)
+                if self.es_groq and "qwen" in self.model.lower():
+                    kwargs["extra_body"] = {"reasoning_effort": "none"}
+                resp = cliente.chat.completions.create(**kwargs)
+                raw_json = _limpiar_tags_think(resp.choices[0].message.content)
+                datos = json.loads(raw_json)
                 postura_final = datos.get("postura", postura_lex) if evaluar_absa else postura_lex
                 return {
                     "es_valida": bool(datos.get("es_valida", True)),
