@@ -12,7 +12,7 @@ El script toma como entrada cualquier palabra, frase, sigla o número de ley, y 
 
 1. **Normalización flexible de la consulta**: Ignora diferencias entre mayúsculas y minúsculas, tildes, signos de puntuación, puntos de miles en leyes (`Ley 11.693` equivale a `ley 11693`), puntos en siglas (`U.I.A.` equivale a `uia`) y contempla plurales regulares.
 2. **Cruce documental completo**: Por cada discurso donde aparece el término buscado, recupera el **Año**, la **Fecha exacta**, la **Sesión / Reunión**, el **Archivo PDF de origen**, el **Número de página**, la **Cámara**, el **Parlamentario**, el **Partido político**, la **Provincia**, la **Ley que se está tratando** y las **Entidades NER** co-ocurrentes.
-3. **Exportación HTML autocontenida y CSV analítico**: Genera un único archivo `.html` con todos los datos, estilos y lógica embebidos (**sin requerir conexión a internet**) y exporta automáticamente una tabla analítica en CSV (`intervenciones_politica_comercial_1929_1939.csv` en la raíz del repositorio y en `Creacion_graficos/graficos/`) con todas las variables e intervenciones completas listas para análisis en Excel, R, Python o Stata.
+3. **Exportación HTML autocontenida y CSV del corpus completo**: Genera un único archivo `.html` con todos los datos, estilos y lógica embebidos (**sin requerir conexión a internet**) y exporta automáticamente en la raíz del repositorio el archivo CSV sobre toda la base de datos depurada (`intervenciones_1929_1939.csv`, con las variables de orador, partido, coalición, provincia, observaciones del padrón, cámara, rol, año, fecha, sesión, tipo de sesión, código de tomo, archivo, número de página y texto de la intervención).
 
 ---
 
@@ -73,7 +73,7 @@ python Creacion_graficos/generar_dashboard_ner.py \
 | `--archivo-palabras` | Ruta a un PDF o archivo `.txt` con la lista de palabras/temas a delimitar. | `Lista temas para delimitar intervenciones de política comercial en general.pdf` y sus variaciones morfológicas directas (63 términos normalizados, excluyendo `internacional` suelta). |
 | `--titulo` | Título principal que se mostrará en el encabezado del dashboard HTML. | `"Política Comercial Argentina entre Crisis (1929–1939) — Explorador de Intervenciones y Gráficos"` |
 | `--salida` | Ruta donde se guardará el archivo `.html` generado. | `Creacion_graficos/graficos/dashboard_politica_comercial_1929_1939.html` |
-| `--csv` | Ruta opcional donde exportar la tabla `.csv` analítica. | `intervenciones_politica_comercial_1929_1939.csv` (raíz del repositorio) y `Creacion_graficos/graficos/intervenciones_politica_comercial_1929_1939.csv` |
+| `--csv` | Ruta opcional donde exportar la tabla `.csv` sobre toda la base de datos. | `intervenciones_1929_1939.csv` en la raíz del repositorio (`64.546` intervenciones · 16 columnas). |
 | `--recalcular` | Fuerza la descarga fresca de las 13 tablas desde Supabase en lugar de leer el caché local (`cache_intervenciones_enriquecidas.pkl.gz`). | Desactivado (usa el caché local instantáneo). |
 
 ---

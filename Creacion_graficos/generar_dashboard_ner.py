@@ -701,11 +701,11 @@ def procesar_intervenciones_por_palabras(
     }
 
 
-def exportar_tabla_csv_intervenciones(datos_dashboard: Dict, ruta_csv: str) -> str:
+def exportar_tabla_csv_intervenciones(df: pd.DataFrame, ruta_csv: str) -> str:
     """
-    Exporta una tabla analítica completa en CSV (UTF-8 con BOM) con las intervenciones
-    filtradas de política comercial y todas las variables necesarias para análisis externos
-    en Excel, Python, R o Stata.
+    Exporta una tabla analítica en CSV (UTF-8 con BOM) sobre TODA la base de datos
+    depurada de intervenciones (1929–1939), con los metadatos normalizados del orador,
+    sesión, archivo y el texto completo de cada intervención.
     """
     columnas = [
         "id_intervencion",
@@ -713,7 +713,6 @@ def exportar_tabla_csv_intervenciones(datos_dashboard: Dict, ruta_csv: str) -> s
         "partido_politico",
         "coalicion",
         "provincia",
-        "bancas_diputados_provincia",
         "observaciones_padron",
         "camara",
         "rol",
@@ -724,62 +723,71 @@ def exportar_tabla_csv_intervenciones(datos_dashboard: Dict, ruta_csv: str) -> s
         "codigo_tomo",
         "archivo",
         "nro_pagina",
-        "ley_tratada",
-        "leyes_asociadas",
-        "terminos_politica_comercial",
-        "total_menciones_comerciales",
-        "entidades_ner",
-        "num_palabras",
         "intervencion",
     ]
 
-    bancas_map = datos_dashboard.get("bancas_diputados", {})
-    textos_map = datos_dashboard.get("textos_completos", {})
-    extra_map = datos_dashboard.get("csv_extra_meta", {})
-    rows = datos_dashboard.get("intervenciones", [])
+    filas_out = []
+    for row in df.itertuples(index=False):
+        id_int = int(getattr(row, "id_intervencion"))
+        txt_orig = str(getattr(row, "texto_final", "") or "").strip()
+        txt_norm = str(getattr(row, "texto_normalizado", "") or "")
+        fecha_str = str(getattr(row, "fecha_sesion", getattr(row, "fecha", "")))
+        anio_int = int(getattr(row, "anio"))
+        camara_str = str(getattr(row, "camara", "Diputados"))
+        sesion_unica = str(getattr(row, "sesion_label", f"Sesión #{getattr(row, 'id_sesion', '')}"))
+        tipo_ses = str(getattr(row, "tipo_sesion", "") or "Ordinaria")
+        cod_tomo = str(getattr(row, "codigo_tomo", "") or "S/D")
+        archivo_str = str(getattr(row, "archivo_sesion", "Sin archivo"))
+        pag_int = int(getattr(row, "nro_pagina", 1) or 1)
+
+        parl_str = str(getattr(row, "nombre_parl", "No Identificado"))
+        partido_str = str(getattr(row, "partido", "No Identificado"))
+        coalicion_str = str(getattr(row, "coalicion", "Sin Especificar") or "Sin Especificar")
+        obs_str = str(getattr(row, "observaciones", "") or "").strip()
+        prov_str = str(getattr(row, "provincia", "No Identificada"))
+        rol_str = str(getattr(row, "rol", "Legislador"))
+
+        if "NO IDENTIFICADO" in parl_str.upper() or parl_str == "No Identificado":
+            parl_str, partido_str, prov_str = _clasificar_actor_no_identificado(txt_norm, txt_orig)
+            coalicion_str = (
+                "Poder Ejecutivo Nacional"
+                if "Poder Ejecutivo" in parl_str
+                else "Institucional (Recinto)"
+            )
+            obs_str = ""
+
+        filas_out.append((
+            (fecha_str, pag_int, id_int),
+            [
+                id_int,
+                parl_str,
+                partido_str,
+                coalicion_str,
+                prov_str,
+                obs_str,
+                camara_str,
+                rol_str,
+                anio_int,
+                fecha_str,
+                sesion_unica,
+                tipo_ses,
+                cod_tomo,
+                archivo_str,
+                pag_int,
+                txt_orig,
+            ],
+        ))
+
+    filas_out.sort(key=lambda item: item[0])
 
     os.makedirs(os.path.dirname(os.path.abspath(ruta_csv)), exist_ok=True)
     with open(ruta_csv, "w", encoding="utf-8-sig", newline="") as f:
         writer = csv.writer(f, quoting=csv.QUOTE_MINIMAL)
         writer.writerow(columnas)
-        for r in rows:
-            id_int = r["id"]
-            extra = extra_map.get(id_int, {})
-            bancas_prov = bancas_map.get(r["prov"], "")
-            menc_dict = r.get("menciones", {}) or {}
-            total_menc = sum(int(v) for v in menc_dict.values())
-            ner_str = "; ".join(f"{n['e']} ({n['c']}: {n['f']})" for n in (r.get("ner") or []))
-            leyes_str = " | ".join(r.get("leyes") or [r.get("ley", "")])
-            terminos_str = "; ".join(f"{t} ({menc_dict.get(t, 1)})" for t in (r.get("terminos") or []))
-            texto_full = textos_map.get(id_int) or r.get("texto", "")
+        for _, fila in filas_out:
+            writer.writerow(fila)
 
-            writer.writerow([
-                id_int,
-                r.get("parl", ""),
-                r.get("partido", ""),
-                r.get("coalicion", ""),
-                r.get("prov", ""),
-                bancas_prov,
-                r.get("obs", ""),
-                r.get("camara", ""),
-                r.get("rol", ""),
-                r.get("anio", ""),
-                r.get("fecha", ""),
-                r.get("sesion", ""),
-                extra.get("tipo_sesion", ""),
-                extra.get("codigo_tomo", ""),
-                r.get("archivo", ""),
-                r.get("pag", ""),
-                r.get("ley", ""),
-                leyes_str,
-                terminos_str,
-                total_menc,
-                ner_str,
-                r.get("pals", 0),
-                texto_full,
-            ])
-
-    print(f"[OK] Tabla CSV analítica exportada: '{ruta_csv}' ({len(rows):,d} filas · {len(columnas)} columnas)")
+    print(f"[OK] Tabla CSV completa exportada: '{ruta_csv}' ({len(filas_out):,d} filas · {len(columnas)} columnas)")
     return ruta_csv
 
 
@@ -5862,12 +5870,10 @@ def generar_dashboard_desde_palabras(
     )
 
     if ruta_csv:
-        exportar_tabla_csv_intervenciones(datos_dashboard, ruta_csv)
+        exportar_tabla_csv_intervenciones(df, ruta_csv)
     else:
-        csv_raiz = os.path.join(RUTA_PADRE, "intervenciones_politica_comercial_1929_1939.csv")
-        csv_graficos = os.path.join(DIR_GRAFICOS, "intervenciones_politica_comercial_1929_1939.csv")
-        exportar_tabla_csv_intervenciones(datos_dashboard, csv_raiz)
-        exportar_tabla_csv_intervenciones(datos_dashboard, csv_graficos)
+        csv_raiz = os.path.join(RUTA_PADRE, "intervenciones_1929_1939.csv")
+        exportar_tabla_csv_intervenciones(df, csv_raiz)
 
     return ruta_salida
 
