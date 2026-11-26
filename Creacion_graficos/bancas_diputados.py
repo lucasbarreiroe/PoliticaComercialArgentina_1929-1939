@@ -734,7 +734,7 @@ def cargar_datos_intervenciones(
 
     columnas_requeridas = {
         "id_intervencion", "fecha_sesion", "anio", "archivo_sesion", "nro_pagina",
-        "sesion_label", "ley_tratada", "leyes_filtro", "texto_normalizado"
+        "sesion_label", "ley_tratada", "leyes_filtro", "texto_normalizado", "observaciones"
     }
 
     if not forzar_recarga and os.path.exists(ruta_cache):
@@ -772,7 +772,7 @@ def cargar_datos_intervenciones(
 
     personas_map = {
         p["id_persona"]: p
-        for p in (supabase_client.table("personas").select("id_persona, nombre_completo").execute().data or [])
+        for p in (supabase_client.table("personas").select("id_persona, nombre_completo, notas_biograficas").execute().data or [])
     }
     partidos_map = {
         pt["id_partido"]: pt
@@ -786,7 +786,7 @@ def cargar_datos_intervenciones(
         m["id_mandato"]: m
         for m in (
             supabase_client.table("mandatos_legislativos")
-            .select("id_mandato, id_persona, camara, cargo_especifico, id_provincia, id_partido")
+            .select("id_mandato, id_persona, camara, cargo_especifico, id_provincia, id_partido, observaciones")
             .execute()
             .data
             or []
@@ -944,6 +944,7 @@ def cargar_datos_intervenciones(
             "camara": camara_str,
             "partido": pt.get("nombre_oficial") or "No Identificado",
             "coalicion": pt.get("coalicion_general") or "Sin Especificar",
+            "observaciones": str(mand.get("observaciones") or "").strip(),
             "provincia_cruda": pr.get("nombre") or "No Identificada",
             "rol": rol_norm,
             "ley_tratada": ley_tratada_str,

@@ -50,19 +50,29 @@ python Creacion_graficos/generar_dashboard_ner.py \
 ```
 
 ### Caso C: Regenerar el Dashboard General de Política Comercial (por defecto)
-Si lo ejecutás sin parámetros, utiliza la lista predeterminada de 13 conceptos clave del comercio exterior argentino de la década de 1930 (`Roca-Runciman`, `Convenio de Londres`, `Ley 11.693`, `Misión Roca`, `Chilled beef`, `Frigorífico`, `Junta Nacional de Carnes`, `Ley 11.747`, `Control de cambios`, `Conferencia de Ottawa`, `Coordinación de transportes`, `Comprar a quien nos compra`, `Banco Central`) y guarda el resultado en [Creacion_graficos/graficos/dashboard_roca_runciman_ner.html](Creacion_graficos/graficos/dashboard_roca_runciman_ner.html):
+Si lo ejecutás sin parámetros, lee automáticamente **únicamente** los términos del archivo [`Lista temas para delimitar intervenciones de política comercial en general.pdf`](Lista%20temas%20para%20delimitar%20intervenciones%20de%20pol%C3%ADtica%20comercial%20en%20general.pdf) junto con sus variaciones morfológicas directas (singular/plural y masculino/femenino como `política comercial` / `políticas comerciales`, `comercial` / `comerciales`, `arancel` / `aranceles`, `lazo/s ...` y `para-arancelaria/o`, excluyendo `internacional` suelta y totalizando **63 términos y expresiones normalizadas**). Guarda el resultado en [Creacion_graficos/graficos/dashboard_politica_comercial_1929_1939.html](Creacion_graficos/graficos/dashboard_politica_comercial_1929_1939.html):
 
 ```bash
 python Creacion_graficos/generar_dashboard_ner.py
+```
+
+También podés pasarle cualquier otro archivo `.pdf` o `.txt` con tus propios términos usando `--archivo-palabras`:
+
+```bash
+python Creacion_graficos/generar_dashboard_ner.py \
+  --archivo-palabras "Lista Entidades - OCT26.pdf" \
+  --titulo "Entidades Económicas e Institucionales (1929–1939)" \
+  --salida Creacion_graficos/graficos/dashboard_entidades.html
 ```
 
 ### Parámetros disponibles en línea de comandos
 
 | Parámetro | Descripción | Valor por defecto |
 | :--- | :--- | :--- |
-| `--palabras` | Uno o más términos, frases, siglas o leyes a buscar en los discursos. | Lista de 13 términos de política comercial exterior. |
-| `--titulo` | Título principal que se mostrará en el encabezado del dashboard HTML. | `"Política Comercial Argentina entre Crisis (1929–1939) — Explorador de Intervenciones y NER"` |
-| `--salida` | Ruta donde se guardará el archivo `.html` generado. | `Creacion_graficos/graficos/dashboard_roca_runciman_ner.html` |
+| `--palabras` | Uno o más términos, frases, siglas o leyes a buscar en los discursos. | Toma los términos del archivo indicado en `--archivo-palabras`. |
+| `--archivo-palabras` | Ruta a un PDF o archivo `.txt` con la lista de palabras/temas a delimitar. | `Lista temas para delimitar intervenciones de política comercial en general.pdf` y sus variaciones morfológicas directas (63 términos normalizados, excluyendo `internacional` suelta). |
+| `--titulo` | Título principal que se mostrará en el encabezado del dashboard HTML. | `"Política Comercial Argentina entre Crisis (1929–1939) — Explorador de Intervenciones y Gráficos"` |
+| `--salida` | Ruta donde se guardará el archivo `.html` generado. | `Creacion_graficos/graficos/dashboard_politica_comercial_1929_1939.html` |
 | `--recalcular` | Fuerza la descarga fresca de las 13 tablas desde Supabase en lugar de leer el caché local (`cache_intervenciones_enriquecidas.pkl.gz`). | Desactivado (usa el caché local instantáneo). |
 
 ---
@@ -101,13 +111,14 @@ El filtro **«6. Fecha de la Sesión (Inicio – Fin)»** despliega un panel con
 * **Fecha Inicio (Desde)** y **Fecha Fin (Hasta)**: permiten acotar las intervenciones a cualquier intervalo cronológico exacto entre el `01/01/1929` y el `31/12/1939`.
 * **Períodos y Debates Clave**: incluye atajos de un clic para situarse en debates históricos específicos (como el tratamiento del Pacto Roca-Runciman en julio–agosto de 1933, la sanción de la Ley de Carnes en agosto–septiembre de 1933, la creación del Banco Central en enero–marzo de 1935 o la investigación del comercio de carnes en el Senado en junio–septiembre de 1935).
 
-### C. Los 5 Apartados Sincronizados
-Cualquier cambio en los filtros actualiza de manera instantánea las tarjetas de resumen y los cinco apartados del dashboard:
-1. **1. Intervenciones Parlamentarias**: Tabla documental con Fecha, Año, Sesión, Archivo PDF, N° de Página, Provincia, Parlamentario, Partido, Ley Tratada y extracto del discurso con los términos resaltados. El botón **«Ver ficha»** abre una ventana emergente con el registro documental completo.
-2. **2. Leyes Tratadas en Recinto**: Ranking y buscador de las leyes nacionales que se están tratando cuando ocurren las intervenciones, con conteo de discursos, palabras, sesiones, cámaras y años.
-3. **3. Sesiones, Fechas y Archivos (1929–1939)**: Gráfico de evolución anual desglosado por cámara y listado detallado de cada sesión parlamentaria y su tomo PDF.
-4. **4. Provincias, Partidos y Oradores**: Tablas comparativas de participación provincial (en valores absolutos y ponderada per cápita según las 158 bancas de Diputados y 30 del Senado), bloques políticos y legisladores más activos.
-5. **5. Conceptos y Entidades NER**: Frecuencia de cada término buscado y desglose de instituciones económicas, países y tratados detectados por el motor NER.
+### C. Los 6 Apartados Sincronizados
+Cualquier cambio en los filtros actualiza de manera instantánea las tarjetas de resumen y los seis apartados del dashboard:
+1. **1. Gráficos Interactivos a Pedido** *(pestaña inicial)*: Incluye un **Constructor de Gráficos a Pedido** (con 9 atajos rápidos y selectores combinables de métrica —N° de intervenciones, N° de palabras, promedio, menciones y tasas per cápita por cantidad de diputados de la provincia—, eje principal, serie de color y 6 tipos de visualización incluyendo barras agrupadas/apiladas/100%, líneas, barras horizontales y mapa de calor; exportación directa en **PNG** y **CSV**), el panel interactivo **Desglose Manual de Partidos Políticos y Agrupación en «Otros»** (para tildar qué partidos desglosar individualmente y sumar automáticamente el resto en «Otros» sin recortes ocultos) y un **Panel Simultáneo de los 4 Ejes Fundamentales** (Intervenciones por Año, Palabras por Año, Participación Provincial **per-capitalizada por diputados** y Participación por Partido Político).
+2. **2. Intervenciones Parlamentarias**: Tabla documental con Fecha, Año, Sesión, Archivo PDF, N° de Página, Provincia, Parlamentario, Partido, Ley Tratada y extracto del discurso con los términos resaltados. El botón **«Ver ficha»** abre una ventana emergente con el **texto completo íntegro de la intervención** (con salto automático a la primera coincidencia resaltada), coalición política y observaciones históricas del padrón.
+3. **3. Leyes Tratadas en Recinto**: Ranking y buscador de las leyes nacionales que se están tratando cuando ocurren las intervenciones, con conteo de discursos, palabras, sesiones, cámaras y años.
+4. **4. Sesiones, Fechas y Archivos (1929–1939)**: Gráfico de evolución anual desglosado por cámara y listado detallado de cada sesión parlamentaria y su tomo PDF.
+5. **5. Provincias, Partidos y Oradores**: Tablas comparativas de participación provincial (en valores absolutos y ponderada per cápita según las 158 bancas de Diputados y 30 del Senado), bloques políticos y legisladores más activos.
+6. **6. Palabras Buscadas y Entidades NER**: Frecuencia de cada término buscado y desglose de instituciones económicas, países y tratados detectados por el motor NER.
 
 ### D. Exportación a Excel / CSV
 El botón superior **«Exportar selección (CSV)»** descarga en el acto un archivo `.csv` (codificado en UTF-8 con BOM para abrirse directamente en Microsoft Excel) que contiene únicamente las intervenciones que cumplen con los filtros activos en ese momento.

@@ -24,6 +24,21 @@ from typing import Dict, List, Optional, Tuple
 import pandas as pd
 
 try:
+    import pymupdf as fitz
+except ImportError:
+    fitz = None
+
+try:
+    import pdfplumber
+except ImportError:
+    pdfplumber = None
+
+try:
+    from PyPDF2 import PdfReader
+except ImportError:
+    PdfReader = None
+
+try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 except Exception:
     pass
@@ -52,23 +67,200 @@ from bancas_diputados import (
     limpiar_etiqueta_ley,
 )
 
+ARCHIVO_PDF_TEMAS_DEFAULT: str = os.path.join(
+    RUTA_PADRE,
+    "Lista temas para delimitar intervenciones de política comercial en general.pdf",
+)
 
-# Lista de términos por defecto sobre política comercial y regulación económica (1929-1939)
+# Términos genéricos demasiado amplios al usarse sueltos (se mantienen en frases compuestas)
+PALABRAS_EXCLUIDAS_GENERICAS = {"internacional", "internacionales"}
+
+# Lista canónica exacta del archivo "Lista temas para delimitar intervenciones de política comercial en general.pdf"
+# más sus variaciones morfológicas directas (singular/plural y femenino/masculino), excluyendo "internacional" suelta.
 PALABRAS_DEFAULT_COMERCIO_EXTERIOR: List[str] = [
-    "Roca-Runciman",
-    "Convenio de Londres",
-    "Ley 11.693",
-    "Misión Roca",
-    "Chilled beef",
-    "Frigorífico",
-    "Junta Nacional de Carnes",
-    "Ley 11.747",
-    "Control de cambios",
-    "Conferencia de Ottawa",
-    "Coordinación de transportes",
-    "Comprar a quien nos compra",
-    "Banco Central",
+    "política comercial",
+    "políticas comerciales",
+    "política mercantil",
+    "comercio",
+    "comercio exterior",
+    "comercio externo",
+    "comerciales",
+    "comercial",
+    "exportaciones",
+    "importaciones",
+    "exportación",
+    "importación",
+    "aranceles",
+    "arancel",
+    "intercambio mercantil",
+    "relaciones económicas internacionales",
+    "relaciones comerciales internacionales",
+    "relaciones mercantiles internacionales",
+    "relaciones económicas externas",
+    "relaciones comerciales externas",
+    "relaciones mercantiles externas",
+    "vínculos económicos internacionales",
+    "vínculos comerciales internacionales",
+    "vínculos mercantiles internacionales",
+    "vínculos económicos externos",
+    "vínculos comerciales externos",
+    "vínculos mercantiles externos",
+    "lazos económicos internacionales",
+    "lazos comerciales internacionales",
+    "lazos mercantiles internacionales",
+    "lazos económicos externos",
+    "lazos comerciales externos",
+    "lazos mercantiles externos",
+    "lazo económico internacional",
+    "lazo comercial internacional",
+    "lazo mercantil internacional",
+    "lazo económico externo",
+    "lazo comercial externo",
+    "lazo mercantil externo",
+    "pactos comerciales",
+    "pacto comercial",
+    "tratado de comercio",
+    "tratados de comercio",
+    "acuerdos comerciales",
+    "acuerdos de comercio",
+    "acuerdo comercial",
+    "acuerdo de comercio",
+    "para-arancelaria",
+    "para-arancelario",
+    "paraarancelaria",
+    "paraarancelario",
+    "balanza comercial",
+    "balanza de comercio",
+    "balanza mercantil",
+    "déficit comercial",
+    "superávit comercial",
+    "saldo comercial",
+    "discriminación arancelaria",
+    "discriminación comercial",
+    "economía internacional",
+    "economía mundial",
+    "globalización",
+    "mundialización",
 ]
+
+
+def _singularizar_frase_lazo(frase_lazos: str) -> str:
+    """Convierte variantes plurales 'lazos ...' a singular manteniendo concordancia."""
+    reemplazos = [
+        (r"\blazos\b", "lazo"),
+        (r"\becon[oó]micos\b", "económico"),
+        (r"\becon[oó]micas\b", "económica"),
+        (r"\bcomerciales\b", "comercial"),
+        (r"\bmercantiles\b", "mercantil"),
+        (r"\binternacionales\b", "internacional"),
+        (r"\bexternos\b", "externo"),
+        (r"\bexternas\b", "externa"),
+    ]
+    res = frase_lazos
+    for pat, rep in reemplazos:
+        res = re.sub(pat, rep, res, flags=re.IGNORECASE)
+    return res
+
+
+def _extraer_texto_archivo_palabras(ruta: str) -> str:
+    """Lee el contenido textual de un PDF o archivo de texto plano/CSV con términos."""
+    ext = os.path.splitext(ruta)[1].lower()
+    if ext == ".pdf":
+        if fitz is not None:
+            doc = fitz.open(ruta)
+            txt = "\n".join(page.get_text("text") for page in doc)
+            doc.close()
+            return txt
+        if pdfplumber is not None:
+            with pdfplumber.open(ruta) as pdf:
+                return "\n".join((p.extract_text() or "") for p in pdf.pages)
+        if PdfReader is not None:
+            reader = PdfReader(ruta)
+            return "\n".join((p.extract_text() or "") for p in reader.pages)
+        raise RuntimeError("No hay librería PDF disponible (pymupdf, pdfplumber o PyPDF2).")
+    with open(ruta, "r", encoding="utf-8", errors="replace") as f:
+        return f.read()
+
+
+_EQUIVALENCIAS_DISPLAY_PDF = {
+    "politicas comerciales": "políticas comerciales",
+}
+
+_SINGULAR_DIRECTO_PLURAL_PDF = {
+    "aranceles": "arancel",
+    "comerciales": "comercial",
+}
+
+
+def cargar_palabras_desde_archivo(
+    ruta_archivo: Optional[str] = None,
+) -> List[str]:
+    """
+    Carga la lista de palabras/expresiones desde PDF/TXT (por defecto
+    `Lista temas para delimitar intervenciones de política comercial en general.pdf`),
+    expandiendo directivas (`idem palabras lazo/s`, `para-arancelaria/o`), incorporando
+    las variaciones morfológicas directas de las palabras listadas (singular/plural) y
+    filtrando palabras genéricas sueltas (`internacional`).
+    """
+    ruta = ruta_archivo or ARCHIVO_PDF_TEMAS_DEFAULT
+
+    terminos: List[str] = []
+    bloque_vinculos: List[str] = []
+    vistos_norm = set()
+
+    def _agregar(term: str) -> None:
+        t = re.sub(r"\s+", " ", term.strip())
+        if not t:
+            return
+        tnorm = normalizar_texto_busqueda(t)
+        if not tnorm or tnorm in PALABRAS_EXCLUIDAS_GENERICAS:
+            return
+        t = _EQUIVALENCIAS_DISPLAY_PDF.get(t.lower(), t)
+        if tnorm not in vistos_norm:
+            vistos_norm.add(tnorm)
+            terminos.append(t)
+
+    leido_desde_archivo = False
+    if ruta and os.path.exists(ruta):
+        try:
+            texto = _extraer_texto_archivo_palabras(ruta)
+            for raw_line in texto.splitlines():
+                ln = re.sub(r"^[\●\•\-\*\▪\uf0b7\s]+", "", raw_line).strip()
+                if not ln:
+                    continue
+                low = ln.lower()
+
+                if re.match(r"^idem\s+palabras?\s+lazo/s\b", low):
+                    base_vinc = bloque_vinculos or [t for t in terminos if re.match(r"^v[ií]nculos\b", t, re.I)]
+                    for v in base_vinc:
+                        pl = re.sub(r"^v[ií]nculos\b", "lazos", v, flags=re.I)
+                        _agregar(pl)
+                    for v in base_vinc:
+                        sg = _singularizar_frase_lazo(re.sub(r"^v[ií]nculos\b", "lazos", v, flags=re.I))
+                        _agregar(sg)
+                    continue
+
+                m_ao = re.match(r"^(.+?)a/o$", ln, flags=re.I)
+                if m_ao:
+                    raiz = m_ao.group(1)
+                    _agregar(f"{raiz}a")
+                    _agregar(f"{raiz}o")
+                    continue
+
+                _agregar(ln)
+                if low in _SINGULAR_DIRECTO_PLURAL_PDF:
+                    _agregar(_SINGULAR_DIRECTO_PLURAL_PDF[low])
+                if re.match(r"^v[ií]nculos\b", low):
+                    bloque_vinculos.append(ln)
+            leido_desde_archivo = bool(terminos)
+        except Exception as exc:
+            print(f"[!] No se pudo leer '{ruta}' ({exc}). Se usa la lista canónica en memoria.")
+
+    if not leido_desde_archivo:
+        for base_item in PALABRAS_DEFAULT_COMERCIO_EXTERIOR:
+            _agregar(base_item)
+
+    return terminos if terminos else list(PALABRAS_DEFAULT_COMERCIO_EXTERIOR)
 
 # Catálogo de entidades nombradas (NER) agrupadas por dimensión analítica
 CATALOGO_ENTIDADES_MEMORIA: List[Tuple[str, str, List[str]]] = [
@@ -116,25 +308,125 @@ _PATRONES_ENTIDADES_MEMORIA = [
 ]
 
 
-def normalizar_lista_palabras(lista_palabras: List[str]) -> List[Dict[str, str]]:
+_PREPOSICIONES_INVARIABLES = {
+    "para", "como", "ante", "bajo", "hacia", "hasta", "sobre", "entre", "desde", "segun", "contra"
+}
+
+
+def _clave_stem_basica(norm_str: str) -> Tuple[str, ...]:
+    """Reduce cada token de una frase normalizada a su raíz básica singular."""
+    stems = []
+    for w in norm_str.split():
+        if len(w) <= 3 or w in _PREPOSICIONES_INVARIABLES or w.endswith(("is", "us", "ss")):
+            stems.append(w)
+        elif w.endswith(("as", "os")):
+            stems.append(w[:-1])
+        elif w.endswith("es") and len(w) > 4 and w[-3] in "lnrdjzs":
+            stems.append(w[:-2])
+        elif w.endswith("ces") and len(w) > 5:
+            stems.append(w[:-3] + "z")
+        elif w.endswith("s"):
+            stems.append(w[:-1])
+        else:
+            stems.append(w)
+    return tuple(stems)
+
+
+def _patron_y_prefiltro_termino(
+    norm: str,
+    permitir_variacion_numero: bool = True,
+) -> Tuple[re.Pattern, str]:
+    """
+    Construye el patrón regex sobre texto normalizado y selecciona una subcadena literal
+    garantizada (prefiltro en C) para acelerar el barrido sobre 64.636 intervenciones.
+    Si `permitir_variacion_numero` es True, contempla automáticamente singular y plural
+    de cada palabra de 4+ letras tanto si el término fue ingresado en singular como en plural.
+    """
+    tokens = [t for t in norm.split() if t]
+    if not tokens:
+        return re.compile(r"^\b$"), ""
+
+    if not permitir_variacion_numero:
+        patron = construir_patron_termino_normalizado(norm, permitir_plural=False)
+        return patron, max(tokens, key=len)
+
+    partes_regex: List[str] = []
+    bases_literales: List[str] = []
+
+    for tok in tokens:
+        if len(tok) >= 4 and tok.isalpha() and tok not in _PREPOSICIONES_INVARIABLES:
+            if not tok.endswith("s"):
+                if tok.endswith("z"):
+                    base = tok[:-1]
+                    partes_regex.append(rf"{re.escape(base)}(?:z|ces)")
+                else:
+                    base = tok
+                    partes_regex.append(rf"{re.escape(tok)}(?:s|es)?")
+                bases_literales.append(base)
+            elif tok.endswith(("is", "us", "ss")):
+                bases_literales.append(tok)
+                partes_regex.append(re.escape(tok))
+            elif tok.endswith("es") and len(tok) > 4 and tok[-3] in "lnrdjz":
+                base = tok[:-2]
+                bases_literales.append(base)
+                partes_regex.append(rf"{re.escape(base)}(?:es)?")
+            elif tok.endswith("ces") and len(tok) > 5:
+                base = tok[:-3]
+                bases_literales.append(base)
+                partes_regex.append(rf"{re.escape(base)}(?:z|ces)")
+            elif len(tok) > 4:
+                base = tok[:-1]
+                bases_literales.append(base)
+                partes_regex.append(rf"{re.escape(base)}s?")
+            else:
+                bases_literales.append(tok)
+                partes_regex.append(re.escape(tok))
+        else:
+            bases_literales.append(tok)
+            partes_regex.append(re.escape(tok))
+
+    patron = re.compile(r"\b" + r"\s+".join(partes_regex) + r"\b")
+    prefiltro = max(bases_literales, key=len) if bases_literales else norm
+    return patron, prefiltro
+
+
+def normalizar_lista_palabras(lista_palabras: List[str]) -> List[Dict[str, object]]:
     """
     Depura y normaliza la lista de palabras o frases a buscar en el corpus.
+    Si coexisten explícitamente formas singular y plural (ej. 'política comercial' y
+    'políticas comerciales', o 'exportación' y 'exportaciones'), usa coincidencia exacta por
+    forma para evitar duplicar conteos. Si un término viene en una sola forma (singular o
+    plural, p. ej. 'comercio' o 'relaciones económicas internacionales'), contempla
+    automáticamente ambas variantes singular/plural.
     """
-    resultado = []
+    preliminares: List[Tuple[str, str, Tuple[str, ...]]] = []
     vistos = set()
+    stem_counts: Counter = Counter()
 
     for item in lista_palabras:
         if not item or not str(item).strip():
             continue
         etiqueta = re.sub(r"\s+", " ", str(item).strip())
         norm = normalizar_texto_busqueda(etiqueta)
-        if not norm or norm in vistos:
+        if not norm or norm in vistos or norm in PALABRAS_EXCLUIDAS_GENERICAS:
             continue
         vistos.add(norm)
+        stem = _clave_stem_basica(norm)
+        stem_counts[stem] += 1
+        preliminares.append((etiqueta, norm, stem))
+
+    resultado: List[Dict[str, object]] = []
+    for etiqueta, norm, stem in preliminares:
+        tiene_par_singular_plural = stem_counts[stem] > 1
+        patron, prefiltro = _patron_y_prefiltro_termino(
+            norm, permitir_variacion_numero=not tiene_par_singular_plural
+        )
+
         resultado.append({
             "etiqueta": etiqueta,
             "normalizado": norm,
-            "patron": construir_patron_termino_normalizado(norm, permitir_plural=True),
+            "patron": patron,
+            "prefiltro": prefiltro,
         })
 
     return resultado
@@ -233,12 +525,13 @@ def _clasificar_actor_no_identificado(txt_norm: str) -> Tuple[str, str, str]:
 def procesar_intervenciones_por_palabras(
     df: pd.DataFrame,
     lista_palabras: List[str],
-    max_caracteres_extracto: int = 900
+    max_caracteres_extracto: int = 420
 ) -> Dict:
     """
     Filtra y analiza el DataFrame enriquecido de intervenciones a partir de `lista_palabras`.
-    Devuelve la estructura completa de intervenciones, leyes tratadas, sesiones, provincias,
-    partidos y entidades NER lista para renderizar en el dashboard autocontenido.
+    Devuelve la estructura completa de intervenciones, textos completos para ficha documental,
+    leyes tratadas, sesiones, provincias, partidos y entidades NER lista para renderizar en el
+    dashboard autocontenido.
     """
     terminos_info = normalizar_lista_palabras(lista_palabras)
     if not terminos_info:
@@ -251,6 +544,7 @@ def procesar_intervenciones_por_palabras(
     print(f"[+] Buscando {len(terminos_info)} términos normalizados sobre {len(df):,d} intervenciones...")
 
     registros_dashboard = []
+    textos_completos: Dict[int, str] = {}
     frecuencia_terminos_global = Counter()
     menciones_terminos_global = Counter()
 
@@ -263,6 +557,8 @@ def procesar_intervenciones_por_palabras(
         menciones_en_discurso = {}
 
         for t_item in terminos_info:
+            if t_item["prefiltro"] not in txt_norm:
+                continue
             pat = t_item["patron"]
             coincidencias = pat.findall(txt_norm)
             if coincidencias:
@@ -276,8 +572,10 @@ def procesar_intervenciones_por_palabras(
         if not terminos_hallados:
             continue
 
-        txt_orig = getattr(row, "texto_final", "") or ""
+        id_int = int(getattr(row, "id_intervencion"))
+        txt_orig = str(getattr(row, "texto_final", "") or "").strip()
         extracto = _extraer_ventana_contexto(txt_orig, terminos_hallados, max_chars=max_caracteres_extracto)
+        textos_completos[id_int] = txt_orig
 
         entidades_limpias = []
         for nom_e, cat_e, rx_e in _PATRONES_ENTIDADES_MEMORIA:
@@ -308,17 +606,25 @@ def procesar_intervenciones_por_palabras(
         archivo_str = str(getattr(row, "archivo_sesion", "Sin archivo"))
         pag_int = int(getattr(row, "nro_pagina", 1) or 1)
 
-        # Datos de orador, partido y provincia
+        # Datos de orador, partido, coalición, provincia y observaciones
         parl_str = str(getattr(row, "nombre_parl", "No Identificado"))
         partido_str = str(getattr(row, "partido", "No Identificado"))
+        coalicion_str = str(getattr(row, "coalicion", "Sin Especificar") or "Sin Especificar")
+        obs_str = str(getattr(row, "observaciones", "") or "").strip()
         prov_str = str(getattr(row, "provincia", "No Identificada"))
         rol_str = str(getattr(row, "rol", "Legislador"))
 
         if "NO IDENTIFICADO" in parl_str.upper() or parl_str == "No Identificado":
             parl_str, partido_str, prov_str = _clasificar_actor_no_identificado(txt_norm)
+            coalicion_str = (
+                "Poder Ejecutivo Nacional"
+                if "Poder Ejecutivo" in parl_str
+                else "Institucional (Recinto)"
+            )
+            obs_str = ""
 
         registros_dashboard.append({
-            "id": int(getattr(row, "id_intervencion")),
+            "id": id_int,
             "anio": anio_int,
             "fecha": fecha_str,
             "sesion": sesion_unica,
@@ -329,6 +635,8 @@ def procesar_intervenciones_por_palabras(
             "prov": prov_str,
             "parl": parl_str,
             "partido": partido_str,
+            "coalicion": coalicion_str,
+            "obs": obs_str,
             "rol": rol_str,
             "ley": ley_principal,
             "leyes": leyes_limpias,
@@ -362,6 +670,7 @@ def procesar_intervenciones_por_palabras(
         "total_bancas_diputados": TOTAL_BANCAS_DIPUTADOS,
         "bancas_senadores_por_prov": BANCAS_SENADORES_POR_PROVINCIA,
         "intervenciones": registros_dashboard,
+        "textos_completos": textos_completos,
     }
 
 
@@ -1381,9 +1690,9 @@ def construir_html_dashboard_estandarizado(
     .modal-box {{
       background: #ffffff;
       border-radius: var(--radius-lg);
-      max-width: 820px;
+      max-width: 920px;
       width: 100%;
-      max-height: 88vh;
+      max-height: 90vh;
       display: flex;
       flex-direction: column;
       box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.2);
@@ -1441,6 +1750,278 @@ def construir_html_dashboard_estandarizado(
       font-size: 13.5px;
       line-height: 1.65;
       color: var(--text-main);
+      white-space: pre-wrap;
+      max-height: 52vh;
+      overflow-y: auto;
+    }}
+
+    /* Panel de Agrupación Manual de Partidos en Otros */
+    .party-grouping-panel {{
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-light);
+      border-radius: var(--radius-md);
+      padding: 11px 12px;
+      margin-bottom: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }}
+
+    .party-grouping-header {{
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }}
+
+    .party-grouping-actions {{
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }}
+
+    .party-grouping-btn {{
+      background: #ffffff;
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+      border-radius: 5px;
+      padding: 3px 8px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.12s;
+    }}
+
+    .party-grouping-btn:hover {{
+      background: var(--primary-light);
+      border-color: #93c5fd;
+      color: var(--primary);
+    }}
+
+    .party-pills-grid {{
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      max-height: 135px;
+      overflow-y: auto;
+      padding: 2px 0;
+    }}
+
+    .party-pill-check {{
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 3px 9px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-main);
+      cursor: pointer;
+      transition: all 0.12s;
+      user-select: none;
+    }}
+
+    .party-pill-check.is-otros {{
+      background: #f1f5f9;
+      border-style: dashed;
+      color: var(--text-muted);
+    }}
+
+    .party-pill-check input {{
+      accent-color: var(--primary);
+      cursor: pointer;
+    }}
+
+    .party-swatch-dot {{
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }}
+
+    /* Pestaña 1: Constructor de Gráficos a Pedido y Vista Rápida */
+    .preset-pills {{
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 12px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border-light);
+    }}
+
+    .preset-pill {{
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }}
+
+    .preset-pill:hover {{
+      background: var(--primary-light);
+      border-color: #93c5fd;
+      color: var(--primary);
+    }}
+
+    .preset-pill.active {{
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #ffffff;
+    }}
+
+    .chart-builder-toolbar {{
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 10px;
+      align-items: end;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-light);
+      border-radius: var(--radius-md);
+      padding: 12px;
+      margin-bottom: 12px;
+    }}
+
+    .chart-builder-actions {{
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 10px;
+    }}
+
+    .chart-checkbox-label {{
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      cursor: pointer;
+      user-select: none;
+    }}
+
+    .chart-checkbox-label input {{
+      accent-color: var(--primary);
+      width: 14px;
+      height: 14px;
+      cursor: pointer;
+    }}
+
+    .chart-stage {{
+      background: #ffffff;
+      border: 1px solid var(--border-light);
+      border-radius: var(--radius-md);
+      padding: 12px;
+      position: relative;
+      overflow-x: auto;
+    }}
+
+    .legend-wrap {{
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 14px;
+      margin-top: 10px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border-light);
+      justify-content: center;
+    }}
+
+    .legend-item {{
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      cursor: pointer;
+      padding: 2px 6px;
+      border-radius: 4px;
+      transition: background 0.12s, opacity 0.12s;
+      user-select: none;
+    }}
+
+    .legend-item:hover {{
+      background: var(--bg-subtle);
+    }}
+
+    .legend-item.muted {{
+      opacity: 0.38;
+      text-decoration: line-through;
+    }}
+
+    .legend-swatch {{
+      width: 11px;
+      height: 11px;
+      border-radius: 3px;
+      flex-shrink: 0;
+    }}
+
+    .charts-quad-grid {{
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
+      gap: 14px;
+    }}
+
+    .quad-card {{
+      background: #ffffff;
+      border: 1px solid var(--border-light);
+      border-radius: var(--radius-lg);
+      padding: 14px;
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }}
+
+    .quad-card-header {{
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }}
+
+    .quad-title {{
+      font-size: 13.5px;
+      font-weight: 800;
+      color: var(--text-main);
+    }}
+
+    .quad-sub {{
+      font-size: 11px;
+      color: var(--text-muted);
+    }}
+
+    .chart-tooltip {{
+      position: fixed;
+      pointer-events: none;
+      background: rgba(15, 23, 42, 0.96);
+      color: #f8fafc;
+      padding: 8px 11px;
+      border-radius: 7px;
+      font-size: 11.5px;
+      line-height: 1.4;
+      box-shadow: 0 10px 20px rgba(0, 0, 0, 0.22);
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      z-index: 200;
+      max-width: 320px;
+    }}
+
+    .svg-interactive {{
+      cursor: pointer;
+      transition: opacity 0.12s ease;
+    }}
+
+    .svg-interactive:hover {{
+      opacity: 0.84;
     }}
 
     footer {{
@@ -1452,7 +2033,7 @@ def construir_html_dashboard_estandarizado(
     }}
 
     @media (max-width: 768px) {{
-      .grid-2 {{
+      .grid-2, .charts-quad-grid {{
         grid-template-columns: 1fr;
       }}
       .year-row {{
@@ -1777,27 +2358,275 @@ def construir_html_dashboard_estandarizado(
       </div>
     </section>
 
-    <!-- NAVEGACIÓN DE LOS 5 APARTADOS -->
+    <!-- NAVEGACIÓN DE LOS 6 APARTADOS -->
     <nav class="tabs-nav">
-      <button type="button" onclick="switchTab('tab-tabla')" id="btn-tab-tabla" class="tab-btn active">
-        1. Intervenciones Parlamentarias
+      <button type="button" onclick="switchTab('tab-graficos')" id="btn-tab-graficos" class="tab-btn active">
+        1. Gráficos Interactivos a Pedido
+      </button>
+      <button type="button" onclick="switchTab('tab-tabla')" id="btn-tab-tabla" class="tab-btn">
+        2. Intervenciones Parlamentarias
       </button>
       <button type="button" onclick="switchTab('tab-leyes')" id="btn-tab-leyes" class="tab-btn">
-        2. Leyes Tratadas en Recinto
+        3. Leyes Tratadas en Recinto
       </button>
       <button type="button" onclick="switchTab('tab-sesiones')" id="btn-tab-sesiones" class="tab-btn">
-        3. Sesiones, Fechas y Archivos (1929–1939)
+        4. Sesiones, Fechas y Archivos (1929–1939)
       </button>
       <button type="button" onclick="switchTab('tab-provincias-partidos')" id="btn-tab-provincias-partidos" class="tab-btn">
-        4. Provincias, Partidos y Oradores
+        5. Provincias, Partidos y Oradores
       </button>
       <button type="button" onclick="switchTab('tab-ner')" id="btn-tab-ner" class="tab-btn">
-        5. Conceptos y Entidades NER
+        6. Palabras Buscadas y Entidades NER
       </button>
     </nav>
 
-    <!-- APARTADO 1: TABLA DOCUMENTAL DE INTERVENCIONES -->
-    <div id="tab-tabla" class="tab-content card">
+    <!-- APARTADO 1: CONSTRUCTOR DE GRÁFICOS A PEDIDO Y PANEL FUNDAMENTAL -->
+    <div id="tab-graficos" class="tab-content tab-stack">
+      <!-- SECCIÓN A: CONSTRUCTOR A PEDIDO -->
+      <section class="card" id="custom-builder-card">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">Constructor Interactivo de Gráficos a Pedido</h2>
+            <p class="section-desc">
+              Combiná métrica, eje de agrupación, desglose por serie y tipo de gráfico sobre las intervenciones filtradas. Hacé clic en cualquier barra, punto o celda para sumar ese criterio al filtro activo.
+            </p>
+          </div>
+          <div class="controls-inline">
+            <button type="button" onclick="toggleChartTable()" id="btn-toggle-chart-table" class="btn btn-secondary">Ver tabla de datos</button>
+            <button type="button" onclick="exportChartDataCSV()" class="btn btn-secondary">Exportar tabla (CSV)</button>
+            <button type="button" onclick="downloadChartPNG()" class="btn btn-primary">Descargar gráfico (PNG)</button>
+          </div>
+        </div>
+
+        <!-- Barra de Atajos (Presets a 1 clic) -->
+        <div class="preset-pills" id="chart-presets-bar">
+          <button type="button" class="preset-pill active" id="preset-ints_anio" onclick="applyChartPreset('ints_anio')">N° Intervenciones por Año</button>
+          <button type="button" class="preset-pill" id="preset-pals_anio" onclick="applyChartPreset('pals_anio')">N° Palabras por Año</button>
+          <button type="button" class="preset-pill" id="preset-ints_anio_partido" onclick="applyChartPreset('ints_anio_partido')">Intervenciones por Año y Partido</button>
+          <button type="button" class="preset-pill" id="preset-pals_anio_prov" onclick="applyChartPreset('pals_anio_prov')">Palabras por Año y Provincia</button>
+          <button type="button" class="preset-pill" id="preset-prov_partido" onclick="applyChartPreset('prov_partido')">Por Provincia y Partido (Ints./Diputado)</button>
+          <button type="button" class="preset-pill" id="preset-partido_prov" onclick="applyChartPreset('partido_prov')">Por Partido y Provincia (Ranking)</button>
+          <button type="button" class="preset-pill" id="preset-matriz_prov_part" onclick="applyChartPreset('matriz_prov_part')">Matriz Provincia × Partido (Calor)</button>
+          <button type="button" class="preset-pill" id="preset-ints_banca" onclick="applyChartPreset('ints_banca')">Palabras / Diputado por Provincia</button>
+          <button type="button" class="preset-pill" id="preset-terminos_anio" onclick="applyChartPreset('terminos_anio')">Términos de Política Comercial por Año</button>
+        </div>
+
+        <!-- Controles de configuración del gráfico -->
+        <div class="chart-builder-toolbar">
+          <div class="filter-group">
+            <label class="filter-label" for="cb-metric">Métrica (Eje Y / Valor)</label>
+            <select id="cb-metric" class="filter-select" onchange="onChartControlChange()">
+              <option value="ints">N° de Intervenciones</option>
+              <option value="pals">N° de Palabras pronunciadas</option>
+              <option value="prom_pals">Promedio de Palabras / Intervención</option>
+              <option value="menciones">N° de Menciones de Palabras Buscadas</option>
+              <option value="ints_banca">Intervenciones / Diputado de la Provincia</option>
+              <option value="pals_banca">Palabras / Diputado de la Provincia</option>
+            </select>
+          </div>
+
+          <div class="filter-group">
+            <label class="filter-label" for="cb-xaxis">Eje Principal (Categorías)</label>
+            <select id="cb-xaxis" class="filter-select" onchange="onChartControlChange()">
+              <option value="anio">Año (1929–1939)</option>
+              <option value="prov">Provincia / Distrito</option>
+              <option value="partido">Partido Político / Bloque</option>
+              <option value="termino">Palabra / Concepto Buscado</option>
+              <option value="camara">Cámara Legislativa</option>
+              <option value="ley">Ley Tratada en Recinto</option>
+              <option value="parl">Parlamentario / Orador</option>
+            </select>
+          </div>
+
+          <div class="filter-group">
+            <label class="filter-label" for="cb-series">Desglosar por (Series de Color)</label>
+            <select id="cb-series" class="filter-select" onchange="onChartControlChange()">
+              <option value="none">Sin desglose (Total general)</option>
+              <option value="camara">Por Cámara (Diputados vs. Senadores)</option>
+              <option value="partido">Por Partido Político</option>
+              <option value="prov">Por Provincia / Distrito</option>
+              <option value="termino">Por Palabra / Concepto Buscado</option>
+              <option value="anio">Por Año (1929–1939)</option>
+            </select>
+          </div>
+
+          <div class="filter-group">
+            <label class="filter-label" for="cb-type">Tipo de Visualización</label>
+            <select id="cb-type" class="filter-select" onchange="onChartControlChange()">
+              <option value="grouped_bar">Barras Verticales (Agrupadas)</option>
+              <option value="stacked_bar">Barras Verticales Apiladas</option>
+              <option value="stacked_100">Barras Apiladas 100% (Proporción)</option>
+              <option value="line">Líneas de Evolución Temporal</option>
+              <option value="horiz_bar">Barras Horizontales (Ranking)</option>
+              <option value="heatmap">Matriz Cruzada / Mapa de Calor</option>
+            </select>
+          </div>
+
+          <div class="filter-group">
+            <label class="filter-label" for="cb-topn">Límite de Categorías</label>
+            <select id="cb-topn" class="filter-select" onchange="onChartControlChange()">
+              <option value="8">Top 8</option>
+              <option value="12" selected>Top 12</option>
+              <option value="15">Top 15</option>
+              <option value="25">Top 25</option>
+              <option value="0">Todas</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Agrupador Manual de Partidos Políticos en "Otros" -->
+        <div class="party-grouping-panel" id="party-grouping-panel">
+          <div class="party-grouping-header">
+            <div>
+              <div style="font-size: 12px; font-weight: 800; color: var(--text-main);">
+                Desglose Manual de Partidos Políticos y Agrupación en «Otros»
+              </div>
+              <div style="font-size: 11px; color: var(--text-muted);">
+                Marcá qué partidos querés ver desglosados en los gráficos; los partidos desmarcados se agrupan automáticamente en «Otros» sin ocultar intervenciones.
+              </div>
+            </div>
+            <div class="controls-inline">
+              <span class="filters-summary" id="party-grouping-summary"></span>
+              <label class="chart-checkbox-label" style="font-size: 11.5px;">
+                <input type="checkbox" id="cb-group-otros" checked onchange="onGroupOtrosToggle()" />
+                <span>Agrupar no marcados en «Otros»</span>
+              </label>
+            </div>
+          </div>
+          <div class="party-grouping-actions">
+            <button type="button" class="party-grouping-btn" onclick="setPresetPartidosDesglose('all')">Todos los partidos (sin «Otros»)</button>
+            <button type="button" class="party-grouping-btn" onclick="setPresetPartidosDesglose('top7')">Principales (Top 7) + resto en «Otros»</button>
+            <button type="button" class="party-grouping-btn" onclick="setPresetPartidosDesglose('radicales')">Todos los Radicalismos + resto en «Otros»</button>
+            <button type="button" class="party-grouping-btn" onclick="setPresetPartidosDesglose('concordancia')">Concordancia / Conservadores + resto en «Otros»</button>
+            <button type="button" class="party-grouping-btn" onclick="setPresetPartidosDesglose('provinciales')">Partidos Provinciales + resto en «Otros»</button>
+            <button type="button" class="party-grouping-btn" onclick="setPresetPartidosDesglose('none')">Desmarcar todos (elegir a mano)</button>
+          </div>
+          <div class="party-pills-grid" id="party-grouping-list"></div>
+        </div>
+
+        <div class="chart-builder-actions">
+          <div>
+            <div style="font-size: 13.5px; font-weight: 800; color: var(--text-main);" id="cb-active-title">N° de Intervenciones por Año (1929–1939)</div>
+            <div style="font-size: 11px; color: var(--text-muted);" id="cb-active-subtitle">Cargando datos...</div>
+          </div>
+          <label class="chart-checkbox-label">
+            <input type="checkbox" id="cb-exclude-noid" onchange="onChartControlChange()" />
+            <span>Excluir Presidencia / No Identificado</span>
+          </label>
+        </div>
+
+        <!-- Lienzo Vectorial SVG + Leyenda Interactiva -->
+        <div class="chart-stage">
+          <div id="custom-chart-svg-wrap"></div>
+          <div id="custom-chart-legend" class="legend-wrap hidden"></div>
+        </div>
+
+        <!-- Tabla de datos del gráfico (desplegable) -->
+        <div id="custom-chart-table-wrap" class="table-wrap table-scroll-y hidden" style="margin-top: 12px;"></div>
+      </section>
+
+      <!-- SECCIÓN B: PANEL SIMULTÁNEO DE LOS 4 GRÁFICOS FUNDAMENTALES -->
+      <section>
+        <div class="section-header" style="margin-bottom: 10px;">
+          <div>
+            <h2 class="section-title">Vista Rápida: Los 4 Ejes Fundamentales del Debate (1929–1939)</h2>
+            <p class="section-desc">
+              Actualizados en vivo según los filtros superiores. Podés cambiar el desglose de cada gráfico o ampliarlo en el Constructor superior.
+            </p>
+          </div>
+        </div>
+
+        <div class="charts-quad-grid">
+          <!-- Tarjeta 1: N° Intervenciones por Año -->
+          <div class="quad-card">
+            <div class="quad-card-header">
+              <div>
+                <div class="quad-title">1. N° de Intervenciones por Año</div>
+                <div class="quad-sub" id="q1-sub">Evolución anual (1929–1939)</div>
+              </div>
+              <div class="controls-inline">
+                <select id="q1-sel" class="filter-select" style="width: auto; padding: 4px 8px; font-size: 11px;" onchange="renderFourCoreCharts()">
+                  <option value="none">Total general</option>
+                  <option value="camara" selected>Por Cámara</option>
+                  <option value="partido">Por Partido</option>
+                  <option value="prov">Por Provincia</option>
+                </select>
+                <button type="button" class="btn btn-secondary" style="padding: 4px 8px; font-size: 11px;" onclick="promoteCoreChart(1)">Ampliar</button>
+              </div>
+            </div>
+            <div id="q1-svg"></div>
+            <div id="q1-legend" class="legend-wrap" style="margin-top: 4px; padding-top: 6px;"></div>
+          </div>
+
+          <!-- Tarjeta 2: N° Palabras por Año -->
+          <div class="quad-card">
+            <div class="quad-card-header">
+              <div>
+                <div class="quad-title">2. N° de Palabras por Año</div>
+                <div class="quad-sub" id="q2-sub">Volumen discursivo anual (1929–1939)</div>
+              </div>
+              <div class="controls-inline">
+                <select id="q2-sel" class="filter-select" style="width: auto; padding: 4px 8px; font-size: 11px;" onchange="renderFourCoreCharts()">
+                  <option value="none">Total general</option>
+                  <option value="camara" selected>Por Cámara</option>
+                  <option value="partido">Por Partido</option>
+                  <option value="prov">Por Provincia</option>
+                </select>
+                <button type="button" class="btn btn-secondary" style="padding: 4px 8px; font-size: 11px;" onclick="promoteCoreChart(2)">Ampliar</button>
+              </div>
+            </div>
+            <div id="q2-svg"></div>
+            <div id="q2-legend" class="legend-wrap" style="margin-top: 4px; padding-top: 6px;"></div>
+          </div>
+
+          <!-- Tarjeta 3: Por Provincia -->
+          <div class="quad-card">
+            <div class="quad-card-header">
+              <div>
+                <div class="quad-title">3. Participación por Provincia / Distrito</div>
+                <div class="quad-sub" id="q3-sub">Ponderado por cantidad de diputados de cada provincia (15 distritos)</div>
+              </div>
+              <div class="controls-inline">
+                <select id="q3-sel" class="filter-select" style="width: auto; padding: 4px 8px; font-size: 11px;" onchange="renderFourCoreCharts()">
+                  <option value="ints_banca" selected>Ints. / Diputado de la Prov. (por Partido)</option>
+                  <option value="pals_banca">Palabras / Diputado de la Prov. (por Partido)</option>
+                  <option value="ints_partido">N° Intervenciones brutas (por Partido)</option>
+                  <option value="pals_partido">N° Palabras brutas (por Partido)</option>
+                  <option value="ints_camara">Ints. / Diputado (por Cámara)</option>
+                </select>
+                <button type="button" class="btn btn-secondary" style="padding: 4px 8px; font-size: 11px;" onclick="promoteCoreChart(3)">Ampliar</button>
+              </div>
+            </div>
+            <div id="q3-svg"></div>
+            <div id="q3-legend" class="legend-wrap" style="margin-top: 4px; padding-top: 6px;"></div>
+          </div>
+
+          <!-- Tarjeta 4: Por Partido Político -->
+          <div class="quad-card">
+            <div class="quad-card-header">
+              <div>
+                <div class="quad-title">4. Participación por Partido Político</div>
+                <div class="quad-sub" id="q4-sub">Peso de bloques partidarios</div>
+              </div>
+              <div class="controls-inline">
+                <select id="q4-sel" class="filter-select" style="width: auto; padding: 4px 8px; font-size: 11px;" onchange="renderFourCoreCharts()">
+                  <option value="ints_prov" selected>N° Intervenciones (por Provincia)</option>
+                  <option value="pals_prov">N° Palabras (por Provincia)</option>
+                  <option value="ints_camara">N° Intervenciones (por Cámara)</option>
+                  <option value="ints_anio">Evolución por Año</option>
+                </select>
+                <button type="button" class="btn btn-secondary" style="padding: 4px 8px; font-size: 11px;" onclick="promoteCoreChart(4)">Ampliar</button>
+              </div>
+            </div>
+            <div id="q4-svg"></div>
+            <div id="q4-legend" class="legend-wrap" style="margin-top: 4px; padding-top: 6px;"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- APARTADO 2: TABLA DOCUMENTAL DE INTERVENCIONES -->
+    <div id="tab-tabla" class="tab-content card hidden">
       <div class="section-header">
         <div>
           <h2 class="section-title">Explorador Documental de Intervenciones Parlamentarias</h2>
@@ -2077,6 +2906,10 @@ def construir_html_dashboard_estandarizado(
         </div>
         <div class="modal-body">
           <div class="meta-grid" id="m-meta-grid"></div>
+          <div id="m-obs-wrap" class="hidden" style="background: #fefce8; border: 1px solid #fde047; border-radius: var(--radius-md); padding: 9px 12px;">
+            <div class="meta-item-label" style="color: #854d0e;">Observaciones Históricas (Padrón Excel)</div>
+            <div id="m-obs-text" style="font-size: 12px; color: #713f12; margin-top: 2px;"></div>
+          </div>
           <div>
             <div class="meta-item-label" style="margin-bottom: 5px;">Ley(es) Tratada(s) durante la Intervención</div>
             <div id="m-leyes-box" style="display: flex; flex-wrap: wrap; gap: 6px;"></div>
@@ -2086,12 +2919,18 @@ def construir_html_dashboard_estandarizado(
             <div id="m-ner-box" style="display: flex; flex-wrap: wrap; gap: 6px;"></div>
           </div>
           <div>
-            <div class="meta-item-label" style="margin-bottom: 5px;">Extracto Documental de la Intervención</div>
+            <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px;">
+              <div class="meta-item-label">Texto Completo de la Intervención <span id="m-texto-info" style="font-weight: 500; text-transform: none; color: var(--text-secondary);"></span></div>
+              <button type="button" onclick="scrollToFirstHighlight()" class="btn btn-secondary" style="padding: 3px 9px; font-size: 11px;">Ir a la primera coincidencia resaltada</button>
+            </div>
             <div class="speech-full-box" id="m-texto"></div>
           </div>
         </div>
       </div>
     </div>
+
+    <!-- TOOLTIP FLOTANTE PARA GRÁFICOS -->
+    <div id="chart-tooltip" class="chart-tooltip hidden"></div>
 
     <footer>
       Proyecto de Investigación en Ciencia de Datos e Historia Económica · Congreso Nacional Argentino (1929–1939) · Documento HTML Autocontenido.
@@ -2171,8 +3010,24 @@ def construir_html_dashboard_estandarizado(
         const tokens = norm.split(' ').filter(Boolean);
         if (!tokens.length) continue;
         const tokRegexes = tokens.map(tk => {{
+          let baseTk = tk;
+          let suffix = '';
+          const prep = new Set(['para', 'como', 'ante', 'bajo', 'hacia', 'hasta', 'sobre', 'entre', 'desde', 'segun', 'contra']);
+          if (tk.length >= 4 && /^[a-z]+$/.test(tk) && !prep.has(tk)) {{
+            if (!tk.endsWith('s')) {{
+              suffix = '(?:s|es)?';
+            }} else if (!tk.endsWith('is') && !tk.endsWith('us') && !tk.endsWith('ss')) {{
+              if (tk.endsWith('es') && tk.length > 4 && 'lnrdjz'.includes(tk[tk.length - 3])) {{
+                baseTk = tk.slice(0, -2);
+                suffix = '(?:es)?';
+              }} else if (tk.length > 4) {{
+                baseTk = tk.slice(0, -1);
+                suffix = 's?';
+              }}
+            }}
+          }}
           let out = '';
-          for (const ch of tk) {{
+          for (const ch of baseTk) {{
             if (ch === 'a') out += '[aáàä]';
             else if (ch === 'e') out += '[eéèë]';
             else if (ch === 'i') out += '[iíìï]';
@@ -2182,10 +3037,7 @@ def construir_html_dashboard_estandarizado(
             else if (/\\d/.test(ch)) out += ch + '\\\\.?';
             else out += ch.replace(/[.*+?^${{}}()|[\\]\\\\]/g, '\\\\$&');
           }}
-          if (tk.length >= 4 && /^[a-z]+$/.test(tk) && !tk.endsWith('s')) {{
-            out += '(?:s|es)?';
-          }}
-          return out;
+          return out + suffix;
         }});
         patterns.push(tokRegexes.join('[\\\\s\\\\.\\\\-\\\\–\\\\—\\\\/°º]+'));
       }}
@@ -2623,6 +3475,7 @@ def construir_html_dashboard_estandarizado(
 
     function renderAllViews() {{
       renderKPIs();
+      renderChartsTab();
       renderFlatTable();
       renderLeyesTab();
       renderSesionesAniosTab();
@@ -2823,7 +3676,7 @@ def construir_html_dashboard_estandarizado(
       renderFlatTable();
     }}
 
-    // Modal de Ficha Documental
+    // Modal de Ficha Documental (Texto Completo)
     function openSpeechModal(id) {{
       const r = ROW_BY_ID[id];
       if (!r) return;
@@ -2853,10 +3706,26 @@ def construir_html_dashboard_estandarizado(
           <div class="meta-item-val">${{escapeHtml(r.partido)}}</div>
         </div>
         <div>
+          <div class="meta-item-label">Coalición / Bloque</div>
+          <div class="meta-item-val">${{escapeHtml(r.coalicion || 'Sin Especificar')}}</div>
+        </div>
+        <div>
           <div class="meta-item-label">Extensión del Discurso</div>
           <div class="meta-item-val mono">${{r.pals.toLocaleString('es-AR')}} palabras</div>
         </div>
       `;
+
+      const obsWrap = document.getElementById('m-obs-wrap');
+      const obsTxt = document.getElementById('m-obs-text');
+      if (obsWrap && obsTxt) {{
+        if (r.obs && String(r.obs).trim()) {{
+          obsTxt.textContent = r.obs;
+          obsWrap.classList.remove('hidden');
+        }} else {{
+          obsTxt.textContent = '';
+          obsWrap.classList.add('hidden');
+        }}
+      }}
 
       const leyesArr = Array.isArray(r.leyes) && r.leyes.length ? r.leyes : [r.ley];
       document.getElementById('m-leyes-box').innerHTML = leyesArr.map(l =>
@@ -2871,8 +3740,27 @@ def construir_html_dashboard_estandarizado(
       ).join('');
       document.getElementById('m-ner-box').innerHTML = termsTags + nerTags;
 
-      document.getElementById('m-texto').innerHTML = highlightText(r.texto, r.terminos || []);
+      const fullText = (
+        DASHBOARD_DATA.textos_completos &&
+        (DASHBOARD_DATA.textos_completos[String(r.id)] ?? DASHBOARD_DATA.textos_completos[r.id])
+      ) || r.texto_completo || r.texto || '';
+      const infoEl = document.getElementById('m-texto-info');
+      if (infoEl) {{
+        infoEl.textContent = `(${{r.pals.toLocaleString('es-AR')}} palabras · ${{fullText.length.toLocaleString('es-AR')}} caracteres)`;
+      }}
+      const txtEl = document.getElementById('m-texto');
+      txtEl.innerHTML = highlightText(fullText, r.terminos || []);
+      txtEl.scrollTop = 0;
       document.getElementById('modal-detalle').classList.remove('hidden');
+    }}
+
+    function scrollToFirstHighlight() {{
+      const box = document.getElementById('m-texto');
+      if (!box) return;
+      const firstMark = box.querySelector('.hl-term');
+      if (firstMark) {{
+        firstMark.scrollIntoView({{ behavior: 'smooth', block: 'center' }});
+      }}
     }}
 
     function closeSpeechModal() {{
@@ -3315,7 +4203,1282 @@ def construir_html_dashboard_estandarizado(
       URL.revokeObjectURL(url);
     }}
 
+    // =========================================================================
+    // PESTAÑA 1: CONSTRUCTOR DE GRÁFICOS A PEDIDO Y PANEL DE 4 EJES FUNDAMENTALES
+    // =========================================================================
+    const CHART_PALETTE = [
+      '#1e3a8a', '#b91c1c', '#059669', '#d97706', '#6d28d9', '#0284c7',
+      '#db2777', '#0f766e', '#ea580c', '#4f46e5', '#65a30d', '#334155',
+      '#9333ea', '#0891b2', '#be123c', '#15803d', '#b45309', '#475569'
+    ];
+    const NAMED_COLORS = {{
+      'Total': '#1e3a8a',
+      'Diputados': '#1d4ed8',
+      'Senadores': '#059669',
+      'Partido Demócrata Nacional': '#1e3a8a',
+      'Partido Socialista': '#dc2626',
+      'Unión Cívica Radical': '#0284c7',
+      'Partido Demócrata Progresista': '#7c3aed',
+      'Unión Cívica Radical Antipersonalista': '#0d9488',
+      'Partido Conservador': '#4338ca',
+      'Partido Socialista Independiente': '#db2777',
+      'Partido Liberal': '#d97706',
+      'Partido Popular de Jujuy': '#65a30d',
+      'Unión Cívica Radical de Santa Fe': '#0891b2',
+      'Unión Cívica Radical Unificada': '#0f766e',
+      'Concordancia': '#312e81',
+      'Defensa Provincial Bandera Blanca': '#ea580c',
+      'Unión Cívica Radical Junta Reorganizadora Nacional': '#be123c',
+      'Concentración Cívica': '#9333ea',
+      'Unión Cívica Radical Concurrencista': '#0369a1',
+      'Unión Cívica Radical Bloquista': '#15803d',
+      'Pacto Autonomista Liberal': '#b45309',
+      'Poder Ejecutivo Nacional': '#475569',
+      'Autoridad de Cámara / Secretaría': '#64748b',
+      'Sin Especificar': '#cbd5e1',
+      'Otros': '#94a3b8'
+    }};
+
+    const CHART_PRESETS = {{
+      ints_anio: {{
+        metric: 'ints', xAxis: 'anio', seriesBy: 'camara', chartType: 'stacked_bar', topN: '0', excludeNoId: false,
+        title: 'N° de Intervenciones por Año (1929–1939)'
+      }},
+      pals_anio: {{
+        metric: 'pals', xAxis: 'anio', seriesBy: 'camara', chartType: 'stacked_bar', topN: '0', excludeNoId: false,
+        title: 'N° de Palabras Pronunciadas por Año (1929–1939)'
+      }},
+      ints_anio_partido: {{
+        metric: 'ints', xAxis: 'anio', seriesBy: 'partido', chartType: 'stacked_bar', topN: '0', excludeNoId: true,
+        title: 'N° de Intervenciones por Año y Partido Político'
+      }},
+      pals_anio_prov: {{
+        metric: 'pals', xAxis: 'anio', seriesBy: 'prov', chartType: 'stacked_bar', topN: '0', excludeNoId: true,
+        title: 'N° de Palabras por Año y Provincia'
+      }},
+      prov_partido: {{
+        metric: 'ints_banca', xAxis: 'prov', seriesBy: 'partido', chartType: 'horiz_bar', topN: '0', excludeNoId: true,
+        title: 'Intervenciones por Diputado de cada Provincia desglosadas por Partido Político'
+      }},
+      partido_prov: {{
+        metric: 'ints', xAxis: 'partido', seriesBy: 'prov', chartType: 'horiz_bar', topN: '0', excludeNoId: true,
+        title: 'Intervenciones por Partido Político desglosadas por Provincia'
+      }},
+      matriz_prov_part: {{
+        metric: 'ints', xAxis: 'prov', seriesBy: 'partido', chartType: 'heatmap', topN: '0', excludeNoId: true,
+        title: 'Matriz Cruzada: Provincia × Partido Político (N° Intervenciones)'
+      }},
+      ints_banca: {{
+        metric: 'pals_banca', xAxis: 'prov', seriesBy: 'partido', chartType: 'horiz_bar', topN: '0', excludeNoId: true,
+        title: 'Palabras por Diputado de cada Provincia desglosadas por Partido Político'
+      }},
+      terminos_anio: {{
+        metric: 'menciones', xAxis: 'anio', seriesBy: 'termino', chartType: 'line', topN: '0', excludeNoId: false,
+        title: 'Evolución Anual de Términos de Política Comercial (Menciones)'
+      }}
+    }};
+
+    const METRIC_LABELS = {{
+      ints: 'N° de Intervenciones',
+      pals: 'N° de Palabras',
+      prom_pals: 'Promedio de Palabras / Intervención',
+      menciones: 'N° de Menciones',
+      ints_banca: 'Intervenciones / Diputado de la Provincia',
+      pals_banca: 'Palabras / Diputado de la Provincia'
+    }};
+
+    const AXIS_LABELS = {{
+      anio: 'Año',
+      prov: 'Provincia / Distrito',
+      partido: 'Partido Político',
+      termino: 'Término Buscado',
+      camara: 'Cámara Legislativa',
+      ley: 'Ley Tratada',
+      parl: 'Parlamentario',
+      none: 'Sin desglose'
+    }};
+
+    let hiddenCustomSeries = new Set();
+    let lastChartAxisSignature = 'anio|camara';
+    let lastXAxisVal = 'anio';
+    let LAST_CUSTOM_CHART_DATA = null;
+    let TOOLTIP_META = {{}};
+    let tooltipSeq = 0;
+
+    // Estado del agrupador manual de partidos políticos en "Otros"
+    const SELECTED_PARTIDOS_DESGLOSE = new Set();
+    let PARTIDOS_DESGLOSE_INITIALIZED = false;
+    let GROUP_UNCHECKED_TO_OTROS = true;
+    const PARTY_COALITION_MAP = {{}};
+    for (const r of ALL_ROWS) {{
+      if (r.partido && !PARTY_COALITION_MAP[r.partido]) {{
+        PARTY_COALITION_MAP[r.partido] = r.coalicion || 'Sin Especificar';
+      }}
+    }}
+
+    function getSeriesColor(name, idx) {{
+      if (NAMED_COLORS[name]) return NAMED_COLORS[name];
+      return CHART_PALETTE[idx % CHART_PALETTE.length];
+    }}
+
+    function isNoIdActor(r) {{
+      const pt = String(r.partido || '');
+      const pr = String(r.prov || '');
+      const pa = String(r.parl || '');
+      return (
+        pt === 'No Identificado' ||
+        pt === 'Autoridad de Cámara / Secretaría' ||
+        pt === 'Poder Ejecutivo Nacional' ||
+        pr === 'No Identificada' ||
+        pr === 'Institucional (Recinto)' ||
+        pr === 'Gabinete Nacional' ||
+        pa.startsWith('Presidencia /') ||
+        pa.startsWith('Poder Ejecutivo /')
+      );
+    }}
+
+    function initPartidosDesgloseIfNeeded() {{
+      if (PARTIDOS_DESGLOSE_INITIALIZED) return;
+      for (const r of ALL_ROWS) {{
+        const p = r.partido || 'Sin Especificar';
+        SELECTED_PARTIDOS_DESGLOSE.add(p);
+      }}
+      PARTIDOS_DESGLOSE_INITIALIZED = true;
+    }}
+
+    function getAvailablePartidosCounts(rows, includeInstitutional = true) {{
+      const counts = {{}};
+      for (const r of rows) {{
+        if (!includeInstitutional && isNoIdActor(r)) continue;
+        const p = r.partido || 'Sin Especificar';
+        counts[p] = (counts[p] || 0) + 1;
+      }}
+      return Object.entries(counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    }}
+
+    function renderPartyGroupingPanel() {{
+      initPartidosDesgloseIfNeeded();
+      const listEl = document.getElementById('party-grouping-list');
+      const sumEl = document.getElementById('party-grouping-summary');
+      const groupCb = document.getElementById('cb-group-otros');
+      if (groupCb) groupCb.checked = GROUP_UNCHECKED_TO_OTROS;
+      if (!listEl) return;
+
+      const excludeInst = Boolean(document.getElementById('cb-exclude-noid')?.checked);
+      const sorted = getAvailablePartidosCounts(filteredRows, !excludeInst);
+      let checkedCnt = 0;
+      let otrosCnt = 0;
+      let otrosInts = 0;
+
+      listEl.innerHTML = sorted.map(([p, cnt], idx) => {{
+        const isChecked = SELECTED_PARTIDOS_DESGLOSE.has(p);
+        if (isChecked) checkedCnt++;
+        else {{
+          otrosCnt++;
+          otrosInts += cnt;
+        }}
+        const col = getSeriesColor(p, idx);
+        const cls = isChecked ? 'party-pill-check' : 'party-pill-check is-otros';
+        const badgeOtros = !isChecked && GROUP_UNCHECKED_TO_OTROS ? ' → Otros' : '';
+        return `
+          <label class="${{cls}}" title="${{isChecked ? 'Desmarcar para agrupar en Otros' : 'Marcar para ver desglosado'}}">
+            <input type="checkbox" ${{isChecked ? 'checked' : ''}} onchange="togglePartidoDesglose('${{escapeHtml(p)}}')" />
+            <span class="party-swatch-dot" style="background:${{isChecked ? col : '#94a3b8'}};"></span>
+            <span>${{escapeHtml(p)}}</span>
+            <span class="mono" style="font-size:10px;color:var(--text-muted);">(${{cnt}}${{badgeOtros}})</span>
+          </label>`;
+      }}).join('');
+
+      if (sumEl) {{
+        sumEl.textContent = otrosCnt > 0
+          ? `${{checkedCnt}} desglosados · ${{otrosCnt}} en «Otros» (${{otrosInts.toLocaleString('es-AR')}} ints.)`
+          : `${{checkedCnt}} de ${{sorted.length}} partidos desglosados`;
+      }}
+    }}
+
+    function togglePartidoDesglose(partidoName) {{
+      initPartidosDesgloseIfNeeded();
+      if (SELECTED_PARTIDOS_DESGLOSE.has(partidoName)) {{
+        SELECTED_PARTIDOS_DESGLOSE.delete(partidoName);
+      }} else {{
+        SELECTED_PARTIDOS_DESGLOSE.add(partidoName);
+      }}
+      renderPartyGroupingPanel();
+      renderChartsTab();
+    }}
+
+    function onGroupOtrosToggle() {{
+      GROUP_UNCHECKED_TO_OTROS = Boolean(document.getElementById('cb-group-otros')?.checked);
+      renderPartyGroupingPanel();
+      renderChartsTab();
+    }}
+
+    function setPresetPartidosDesglose(mode) {{
+      initPartidosDesgloseIfNeeded();
+      const sorted = getAvailablePartidosCounts(filteredRows, true);
+      SELECTED_PARTIDOS_DESGLOSE.clear();
+
+      if (mode === 'all') {{
+        sorted.forEach(([p]) => SELECTED_PARTIDOS_DESGLOSE.add(p));
+      }} else if (mode === 'top7') {{
+        const nonInst = sorted.filter(([p]) => p !== 'Poder Ejecutivo Nacional' && p !== 'Autoridad de Cámara / Secretaría' && p !== 'No Identificado');
+        nonInst.slice(0, 7).forEach(([p]) => SELECTED_PARTIDOS_DESGLOSE.add(p));
+      }} else if (mode === 'radicales') {{
+        sorted.forEach(([p]) => {{
+          const low = p.toLowerCase();
+          if (low.includes('radical') || low.includes('bloquista') || low.includes('lencinista') || low.includes('unificada') || low.includes('concurrencista') || low.includes('situacionista')) {{
+            SELECTED_PARTIDOS_DESGLOSE.add(p);
+          }}
+        }});
+      }} else if (mode === 'concordancia') {{
+        sorted.forEach(([p]) => {{
+          const co = (PARTY_COALITION_MAP[p] || '').toLowerCase();
+          const low = p.toLowerCase();
+          if (co.includes('concordancia') || low.includes('conservador') || low.includes('demócrata nacional') || low.includes('antipersonalista')) {{
+            SELECTED_PARTIDOS_DESGLOSE.add(p);
+          }}
+        }});
+      }} else if (mode === 'provinciales') {{
+        sorted.forEach(([p]) => {{
+          const co = (PARTY_COALITION_MAP[p] || '').toLowerCase();
+          if (co.includes('provincial') || co.includes('radicalismos provinciales')) {{
+            SELECTED_PARTIDOS_DESGLOSE.add(p);
+          }}
+        }});
+      }} else if (mode === 'none') {{
+        // Quedan todos desmarcados (100% agrupados en Otros) para elegir a mano
+      }}
+
+      renderPartyGroupingPanel();
+      renderChartsTab();
+    }}
+
+    function formatMetricVal(val, metric, compactAxis = false) {{
+      if (!isFinite(val)) return '0';
+      if (metric === 'prom_pals' || metric === 'ints_banca' || metric === 'pals_banca') {{
+        if (compactAxis && val >= 10000) return (val / 1000).toFixed(1).replace('.', ',') + 'k';
+        if (val === 0) return '0';
+        if (val >= 100) return Math.round(val).toLocaleString('es-AR');
+        return val.toLocaleString('es-AR', {{ minimumFractionDigits: 1, maximumFractionDigits: 2 }});
+      }}
+      if (compactAxis) {{
+        if (val >= 1000000) return (val / 1000000).toFixed(1).replace('.', ',') + 'M';
+        if (val >= 10000) return (val / 1000).toFixed(0) + 'k';
+        if (val >= 1000) return (val / 1000).toFixed(1).replace('.', ',') + 'k';
+      }}
+      return Math.round(val).toLocaleString('es-AR');
+    }}
+
+    function getDimKeys(r, dim) {{
+      if (dim === 'anio') return [String(r.anio)];
+      if (dim === 'prov') return [r.prov || 'No Identificada'];
+      if (dim === 'partido') {{
+        initPartidosDesgloseIfNeeded();
+        const rawP = r.partido || 'Sin Especificar';
+        if (SELECTED_PARTIDOS_DESGLOSE.has(rawP)) return [rawP];
+        if (GROUP_UNCHECKED_TO_OTROS) return ['Otros'];
+        return [];
+      }}
+      if (dim === 'camara') return [r.camara || 'Sin Cámara'];
+      if (dim === 'parl') return [r.parl || 'No Identificado'];
+      if (dim === 'ley') return (Array.isArray(r.leyes) && r.leyes.length ? r.leyes : [r.ley || 'Sin ley']);
+      if (dim === 'termino') return (Array.isArray(r.terminos) && r.terminos.length ? r.terminos : []);
+      return ['Total'];
+    }}
+
+    function aggregateChartData(rows, cfg) {{
+      const metric = cfg.metric || 'ints';
+      const xAxis = cfg.xAxis || 'anio';
+      let seriesBy = cfg.seriesBy || 'none';
+      if (seriesBy === xAxis) seriesBy = 'none';
+      const topN = parseInt(cfg.topN || '0', 10);
+      const excludeNoId = Boolean(cfg.excludeNoId);
+      const isPerBanca = (metric === 'ints_banca' || metric === 'pals_banca');
+
+      let workRows = rows;
+      if (excludeNoId) {{
+        workRows = workRows.filter(r => !isNoIdActor(r));
+      }}
+
+      let perBancaNote = '';
+      if (isPerBanca) {{
+        workRows = workRows.filter(r => Boolean(BANCAS_DIP[r.prov]));
+        perBancaNote = 'Per-capitalizado por cantidad de diputados nacionales de cada provincia (158 bancas)';
+      }} else if (xAxis === 'prov' && excludeNoId) {{
+        workRows = workRows.filter(r => Boolean(BANCAS_DIP[r.prov]));
+      }}
+
+      // Estructura: acc[xKey][sKey] = {{ ints, pals, menc, wInts, wPals, otrosDetalle }}
+      const acc = {{}};
+      const xTotals = {{}};
+      const sTotals = {{}};
+
+      const ensureCell = (xk, sk) => {{
+        if (!acc[xk]) acc[xk] = {{}};
+        if (!acc[xk][sk]) acc[xk][sk] = {{ ints: 0, pals: 0, menc: 0, wInts: 0, wPals: 0, otrosDetalle: {{}} }};
+        return acc[xk][sk];
+      }};
+
+      const getBancasDivisor = (r) => {{
+        return BANCAS_DIP[r.prov] || 1;
+      }};
+
+      const getCellVal = (cell) => {{
+        if (!cell) return 0;
+        if (metric === 'ints') return cell.ints;
+        if (metric === 'pals') return cell.pals;
+        if (metric === 'menciones') return cell.menc;
+        if (metric === 'prom_pals') return cell.ints > 0 ? (cell.pals / cell.ints) : 0;
+        if (metric === 'ints_banca') return cell.wInts;
+        if (metric === 'pals_banca') return cell.wPals;
+        return cell.ints;
+      }};
+
+      for (const r of workRows) {{
+        const xKeys = getDimKeys(r, xAxis);
+        if (!xKeys.length) continue;
+        const sKeys = seriesBy === 'none' ? ['Total'] : getDimKeys(r, seriesBy);
+        if (!sKeys.length) continue;
+
+        const palsRow = r.pals || 0;
+        const divBanca = isPerBanca ? getBancasDivisor(r) : 1;
+        const rawParty = r.partido || 'Sin Especificar';
+
+        for (const xk of xKeys) {{
+          for (const sk of sKeys) {{
+            const cell = ensureCell(xk, sk);
+            cell.ints += 1;
+            cell.pals += palsRow;
+            let mVal = 0;
+            if (xAxis === 'termino') mVal = (r.menciones && r.menciones[xk]) ? r.menciones[xk] : 1;
+            else if (seriesBy === 'termino') mVal = (r.menciones && r.menciones[sk]) ? r.menciones[sk] : 1;
+            else if (r.menciones) {{
+              for (const mv of Object.values(r.menciones)) mVal += mv;
+            }}
+            cell.menc += mVal;
+            cell.wInts += 1 / divBanca;
+            cell.wPals += palsRow / divBanca;
+            if (xk === 'Otros' || sk === 'Otros') {{
+              cell.otrosDetalle[rawParty] = (cell.otrosDetalle[rawParty] || 0) + 1;
+            }}
+          }}
+        }}
+      }}
+
+      // Calcular totales para ordenar categorías X y series S
+      for (const [xk, sObj] of Object.entries(acc)) {{
+        let xAgg = {{ ints: 0, pals: 0, menc: 0, wInts: 0, wPals: 0 }};
+        for (const [sk, cell] of Object.entries(sObj)) {{
+          const v = getCellVal(cell);
+          sTotals[sk] = (sTotals[sk] || 0) + v;
+          xAgg.ints += cell.ints;
+          xAgg.pals += cell.pals;
+          xAgg.menc += cell.menc;
+          xAgg.wInts += cell.wInts;
+          xAgg.wPals += cell.wPals;
+        }}
+        xTotals[xk] = getCellVal(xAgg);
+      }}
+
+      // Orden de categorías X (colocando 'Otros' siempre al final)
+      let categories = Object.keys(acc);
+      if (xAxis === 'anio') {{
+        if (SELECTED.anio.size === 0 && !dateFrom && !dateTo) {{
+          const fullYears = [];
+          for (let y = 1929; y <= 1939; y++) fullYears.push(String(y));
+          categories = fullYears;
+        }} else {{
+          categories.sort((a, b) => Number(a) - Number(b));
+        }}
+      }} else {{
+        categories.sort((a, b) => {{
+          if (xAxis === 'partido') {{
+            if (a === 'Otros' && b !== 'Otros') return 1;
+            if (b === 'Otros' && a !== 'Otros') return -1;
+          }}
+          return (xTotals[b] || 0) - (xTotals[a] || 0) || a.localeCompare(b);
+        }});
+        if (topN > 0 && xAxis !== 'partido' && categories.length > topN) {{
+          categories = categories.slice(0, topN);
+        }}
+      }}
+
+      // Orden de series sin recortar ni ocultar partidos o provincias elegidas por el usuario
+      let seriesList = [];
+      if (seriesBy === 'none') {{
+        seriesList = ['Total'];
+      }} else if (seriesBy === 'anio') {{
+        seriesList = Object.keys(sTotals).sort((a, b) => Number(a) - Number(b));
+      }} else {{
+        const sortedS = Object.keys(sTotals).sort((a, b) => {{
+          if (seriesBy === 'partido') {{
+            if (a === 'Otros' && b !== 'Otros') return 1;
+            if (b === 'Otros' && a !== 'Otros') return -1;
+          }}
+          return (sTotals[b] || 0) - (sTotals[a] || 0) || a.localeCompare(b);
+        }});
+        const maxSeries = cfg.maxSeries || 7;
+        const shouldAutoCap = (seriesBy === 'termino' || seriesBy === 'ley') && sortedS.length > maxSeries;
+        if (shouldAutoCap) {{
+          seriesList = sortedS.slice(0, maxSeries);
+          const overflowSet = new Set(sortedS.slice(maxSeries));
+          for (const xk of categories) {{
+            if (!acc[xk]) continue;
+            for (const ov of overflowSet) {{
+              if (!acc[xk][ov]) continue;
+              const oCell = acc[xk][ov];
+              const target = ensureCell(xk, 'Otros');
+              target.ints += oCell.ints;
+              target.pals += oCell.pals;
+              target.menc += oCell.menc;
+              target.wInts += oCell.wInts;
+              target.wPals += oCell.wPals;
+              delete acc[xk][ov];
+            }}
+          }}
+          if (Object.values(acc).some(sObj => sObj['Otros'])) {{
+            seriesList.push('Otros');
+          }}
+        }} else {{
+          seriesList = sortedS;
+        }}
+      }}
+
+      // Caso especial: promedio anual cuando xAxis === 'anio' y ints_banca / pals_banca sin desglose por provincia
+      const values = {{}};
+      const cellsDetail = {{}};
+      for (const xk of categories) {{
+        values[xk] = {{}};
+        cellsDetail[xk] = {{}};
+        for (const sk of seriesList) {{
+          const cell = (acc[xk] && acc[xk][sk]) ? acc[xk][sk] : {{ ints: 0, pals: 0, menc: 0, wInts: 0, wPals: 0 }};
+          values[xk][sk] = getCellVal(cell);
+          cellsDetail[xk][sk] = cell;
+        }}
+      }}
+
+      return {{
+        categories,
+        seriesList,
+        values,
+        cellsDetail,
+        metric,
+        xAxis,
+        seriesBy,
+        totalRowsAnalyzed: workRows.length,
+        perBancaNote
+      }};
+    }}
+
+    function niceTicks(maxVal, count = 5) {{
+      if (maxVal <= 0) return [0, 1, 2, 3, 4];
+      const roughStep = maxVal / count;
+      const mag = Math.pow(10, Math.floor(Math.log10(roughStep)));
+      const norm = roughStep / mag;
+      let stepMult = 1;
+      if (norm > 5) stepMult = 10;
+      else if (norm > 2.5) stepMult = 5;
+      else if (norm > 1.2) stepMult = 2;
+      const step = stepMult * mag;
+      const top = Math.ceil(maxVal / step) * step;
+      const ticks = [];
+      for (let v = 0; v <= top + step * 0.001; v += step) {{
+        ticks.push(v);
+      }}
+      return ticks;
+    }}
+
+    function registerTooltipMeta(meta) {{
+      tooltipSeq++;
+      const tid = 'tip_' + tooltipSeq;
+      TOOLTIP_META[tid] = meta;
+      return tid;
+    }}
+
+    function interpolateHeatColor(ratio) {{
+      if (ratio <= 0) return '#f8fafc';
+      const r = Math.max(0, Math.min(1, ratio));
+      // Interpolación azul corporativo: #dbeafe (219,234,254) -> #1e3a8a (30,58,138)
+      const c1 = [219, 234, 254];
+      const c2 = [30, 58, 138];
+      const rr = Math.round(c1[0] + (c2[0] - c1[0]) * r);
+      const gg = Math.round(c1[1] + (c2[1] - c1[1]) * r);
+      const bb = Math.round(c1[2] + (c2[2] - c1[2]) * r);
+      return `rgb(${{rr}},${{gg}},${{bb}})`;
+    }}
+
+    function truncateLabel(str, maxLen) {{
+      const s = String(str || '');
+      return s.length > maxLen ? s.slice(0, maxLen - 1) + '…' : s;
+    }}
+
+    function renderSVGChart(containerEl, legendEl, agg, opts = {{}}) {{
+      if (!containerEl) return;
+      const W = opts.width || 980;
+      const isCompact = Boolean(opts.compact);
+      let chartType = opts.chartType || 'stacked_bar';
+      const hiddenSet = opts.hiddenSeries || new Set();
+      const visibleSeries = agg.seriesList.filter(s => !hiddenSet.has(s));
+      const {{ categories, seriesList, values, cellsDetail, metric, xAxis, seriesBy }} = agg;
+
+      if (categories.length === 0) {{
+        containerEl.innerHTML = `
+          <svg xmlns="http://www.w3.org/2000/svg" width="${{W}}" height="220" viewBox="0 0 ${{W}} 220" style="width:100%;max-width:${{W}}px;height:auto;display:block;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;">
+            <rect width="100%" height="100%" fill="#ffffff"/>
+            <text x="${{W / 2}}" y="110" text-anchor="middle" fill="#64748b" font-size="13" font-weight="600">No hay datos coincidentes con los filtros seleccionados.</text>
+          </svg>`;
+        if (legendEl) legendEl.classList.add('hidden');
+        return;
+      }}
+
+      const colorMap = {{}};
+      seriesList.forEach((s, i) => {{ colorMap[s] = getSeriesColor(s, i); }});
+
+      // Renderizar leyenda interactiva si hay desglose
+      if (legendEl) {{
+        if (seriesList.length > 1 || (seriesList.length === 1 && seriesList[0] !== 'Total')) {{
+          legendEl.classList.remove('hidden');
+          legendEl.innerHTML = seriesList.map(s => {{
+            const muted = hiddenSet.has(s) ? ' muted' : '';
+            const c = colorMap[s];
+            return `
+              <span class="legend-item${{muted}}" onclick="${{opts.onToggleSeries ? opts.onToggleSeries + "('" + escapeHtml(s) + "')" : ''}}" title="Clic para mostrar/ocultar serie">
+                <span class="legend-swatch" style="background:${{c}};"></span>
+                <span>${{escapeHtml(truncateLabel(s, 36))}}</span>
+              </span>`;
+          }}).join('');
+        }} else {{
+          legendEl.innerHTML = '';
+          legendEl.classList.add('hidden');
+        }}
+      }}
+
+      // Si eligieron stacked_100 sin series, forzamos stacked_bar
+      if (chartType === 'stacked_100' && visibleSeries.length <= 1) chartType = 'stacked_bar';
+      const canStack = (metric !== 'prom_pals') || visibleSeries.length <= 1;
+      if ((chartType === 'stacked_bar' || chartType === 'stacked_100') && !canStack) {{
+        chartType = 'grouped_bar';
+      }}
+
+      const headerTitle = opts.chartTitle || '';
+      const headerHeight = headerTitle ? 38 : 10;
+
+      // Filtrabilidad por clic en eje X (evitando 'Otros' que agrupa varios partidos)
+      const filterableX = new Set(['anio', 'prov', 'partido', 'termino', 'camara', 'ley']);
+      const getFilterMeta = (xk, sk) => {{
+        if (filterableX.has(xAxis) && !(xAxis === 'partido' && xk === 'Otros')) {{
+          return {{ fKey: xAxis, fVal: xk }};
+        }}
+        return {{ fKey: null, fVal: null }};
+      }};
+
+      const buildTooltipExtra = (xk, sk, det, pctStr = '') => {{
+        const parts = [];
+        if ((metric === 'ints_banca' || metric === 'pals_banca') && xAxis === 'prov' && BANCAS_DIP[xk]) {{
+          parts.push(`${{det.ints.toLocaleString('es-AR')}} ints. totales ÷ ${{BANCAS_DIP[xk]}} diputados de ${{xk}}`);
+        }} else {{
+          parts.push(`${{det.ints.toLocaleString('es-AR')}} ints. · ${{det.pals.toLocaleString('es-AR')}} pal.`);
+          if (xAxis === 'prov' && BANCAS_DIP[xk]) {{
+            parts.push(`${{(det.ints / BANCAS_DIP[xk]).toFixed(2).replace('.', ',')}} ints./dip. (${{BANCAS_DIP[xk]}} dip.)`);
+          }}
+        }}
+      if (pctStr) parts.push(`${{pctStr.includes(' ') ? pctStr.replace(' ', '% ') : pctStr + '%'}}`);
+        if ((xk === 'Otros' || sk === 'Otros') && det.otrosDetalle) {{
+          const topO = Object.entries(det.otrosDetalle)
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 4)
+            .map(([pNm, c]) => `${{pNm}} (${{c}})`)
+            .join(', ');
+          if (topO) parts.push(`Otros: ${{topO}}`);
+        }}
+        return parts.join(' · ');
+      }};
+
+      let svgBody = '';
+      let H = opts.height || (isCompact ? 275 : 390);
+
+      // ---------------------------
+      // MODO 1: MAPA DE CALOR (HEATMAP)
+      // ---------------------------
+      if (chartType === 'heatmap') {{
+        const cols = visibleSeries.length > 0 ? visibleSeries : ['Total'];
+        const maxCatLen = Math.max(8, ...categories.map(c => String(c).length));
+        const marginL = Math.min(230, Math.max(105, Math.round(maxCatLen * 6.4)));
+        const marginR = 24;
+        const marginT = headerHeight + 16;
+        const marginB = 105;
+        const rowH = Math.max(24, Math.min(34, Math.floor(340 / categories.length)));
+        H = marginT + categories.length * rowH + marginB;
+        const plotW = W - marginL - marginR;
+        const colW = plotW / Math.max(1, cols.length);
+
+        let maxCell = 0;
+        for (const xk of categories) {{
+          for (const sk of cols) {{
+            const v = (values[xk] && values[xk][sk]) || 0;
+            if (v > maxCell) maxCell = v;
+          }}
+        }}
+
+        categories.forEach((xk, ri) => {{
+          const ry = marginT + ri * rowH;
+          svgBody += `<text x="${{marginL - 8}}" y="${{ry + rowH / 2 + 4}}" text-anchor="end" font-size="11" font-weight="600" fill="#334155">${{escapeHtml(truncateLabel(xk, 32))}}</text>`;
+          let rowSum = 0;
+          cols.forEach(sk => {{ rowSum += (values[xk] && values[xk][sk]) || 0; }});
+
+          cols.forEach((sk, ci) => {{
+            const cx = marginL + ci * colW;
+            const v = (values[xk] && values[xk][sk]) || 0;
+            const det = (cellsDetail[xk] && cellsDetail[xk][sk]) || {{ ints: 0, pals: 0 }};
+            const ratio = maxCell > 0 ? (v / maxCell) : 0;
+            const fillCol = interpolateHeatColor(ratio);
+            const txtCol = ratio > 0.52 ? '#ffffff' : '#0f172a';
+            const fMeta = getFilterMeta(xk, sk);
+            const pctRow = rowSum > 0 ? ((v / rowSum) * 100).toFixed(1) : '0.0';
+            const tid = registerTooltipMeta({{
+              title: xk,
+              series: sk === 'Total' ? METRIC_LABELS[metric] : sk,
+              valStr: formatMetricVal(v, metric, false) + ' ' + METRIC_LABELS[metric],
+              extra: buildTooltipExtra(xk, sk, det, pctRow + ' fila'),
+              fKey: fMeta.fKey,
+              fVal: fMeta.fVal
+            }});
+            svgBody += `<rect class="svg-interactive" data-tid="${{tid}}" x="${{cx + 1}}" y="${{ry + 1}}" width="${{Math.max(4, colW - 2)}}" height="${{rowH - 2}}" rx="4" fill="${{fillCol}}" stroke="#e2e8f0" stroke-width="1"/>`;
+            if (colW >= 34 && v > 0) {{
+              svgBody += `<text pointer-events="none" x="${{cx + colW / 2}}" y="${{ry + rowH / 2 + 4}}" text-anchor="middle" font-size="10.5" font-weight="700" fill="${{txtCol}}">${{formatMetricVal(v, metric, true)}}</text>`;
+            }}
+          }});
+        }});
+
+        const baseY = marginT + categories.length * rowH;
+        cols.forEach((sk, ci) => {{
+          const tx = marginL + ci * colW + colW / 2;
+          const ty = baseY + 12;
+          svgBody += `<text x="${{tx}}" y="${{ty}}" transform="rotate(-35 ${{tx}} ${{ty}})" text-anchor="end" font-size="11" font-weight="700" fill="#1e293b">${{escapeHtml(truncateLabel(sk, 24))}}</text>`;
+        }});
+
+      // ---------------------------
+      // MODO 2: BARRAS HORIZONTALES
+      // ---------------------------
+      }} else if (chartType === 'horiz_bar') {{
+        const maxCatLen = Math.max(8, ...categories.map(c => String(c).length));
+        const marginL = isCompact ? Math.min(145, Math.max(90, Math.round(maxCatLen * 6.0))) : Math.min(240, Math.max(115, Math.round(maxCatLen * 6.5)));
+        const marginR = 64;
+        const marginT = headerHeight + 10;
+        const marginB = 34;
+        const rowH = isCompact ? Math.max(20, Math.min(26, Math.floor(215 / categories.length))) : Math.max(24, Math.min(34, Math.floor(390 / categories.length)));
+        H = Math.max(isCompact ? 245 : 300, marginT + categories.length * rowH + marginB);
+        const plotW = W - marginL - marginR;
+
+        let maxX = 0;
+        categories.forEach(xk => {{
+          let sSum = 0;
+          visibleSeries.forEach(sk => {{
+            const v = (values[xk] && values[xk][sk]) || 0;
+            if (canStack) sSum += v;
+            else if (v > maxX) maxX = v;
+          }});
+          if (canStack && sSum > maxX) maxX = sSum;
+        }});
+        const ticks = niceTicks(maxX, 5);
+        const domainMax = ticks[ticks.length - 1] || 1;
+        const xScale = v => marginL + (v / domainMax) * plotW;
+
+        // Grilla vertical
+        ticks.forEach(tv => {{
+          const gx = xScale(tv);
+          svgBody += `<line x1="${{gx}}" y1="${{marginT}}" x2="${{gx}}" y2="${{H - marginB}}" stroke="#e2e8f0" stroke-dasharray="3,3" stroke-width="1"/>`;
+          svgBody += `<text x="${{gx}}" y="${{H - marginB + 16}}" text-anchor="middle" font-size="10.5" fill="#64748b">${{formatMetricVal(tv, metric, true)}}</text>`;
+        }});
+
+        categories.forEach((xk, idx) => {{
+          const ry = marginT + idx * rowH;
+          const barH = Math.max(10, Math.min(20, rowH - 8));
+          const barY = ry + (rowH - barH) / 2;
+          svgBody += `<text x="${{marginL - 8}}" y="${{ry + rowH / 2 + 4}}" text-anchor="end" font-size="${{isCompact ? 10.5 : 11.5}}" font-weight="600" fill="#1e293b">${{escapeHtml(truncateLabel(xk, isCompact ? 20 : 34))}}</text>`;
+
+          let rowTotal = 0;
+          visibleSeries.forEach(sk => {{ rowTotal += (values[xk] && values[xk][sk]) || 0; }});
+
+          let curX = marginL;
+          visibleSeries.forEach((sk, si) => {{
+            const v = (values[xk] && values[xk][sk]) || 0;
+            if (v <= 0) return;
+            const wBar = (v / domainMax) * plotW;
+            const det = (cellsDetail[xk] && cellsDetail[xk][sk]) || {{ ints: 0, pals: 0 }};
+            const fMeta = getFilterMeta(xk, sk);
+            const pct = rowTotal > 0 ? ((v / rowTotal) * 100).toFixed(1) : '100.0';
+            const tid = registerTooltipMeta({{
+              title: xk,
+              series: sk === 'Total' ? METRIC_LABELS[metric] : sk,
+              valStr: formatMetricVal(v, metric, false) + ' ' + METRIC_LABELS[metric],
+              extra: buildTooltipExtra(xk, sk, det, pct + ' fila'),
+              fKey: fMeta.fKey,
+              fVal: fMeta.fVal
+            }});
+            svgBody += `<rect class="svg-interactive" data-tid="${{tid}}" x="${{curX.toFixed(1)}}" y="${{barY.toFixed(1)}}" width="${{Math.max(1.5, wBar).toFixed(1)}}" height="${{barH}}" fill="${{colorMap[sk]}}" rx="2"/>`;
+            curX += wBar;
+          }});
+
+          if (rowTotal > 0) {{
+            svgBody += `<text x="${{(curX + 5).toFixed(1)}}" y="${{ry + rowH / 2 + 4}}" font-size="10.5" font-weight="700" fill="#334155">${{formatMetricVal(rowTotal, metric, true)}}</text>`;
+          }}
+        }});
+
+      // ---------------------------
+      // MODO 3: BARRAS VERTICALES (AGRUPADAS / APILADAS / 100%) Y LÍNEAS
+      // ---------------------------
+      }} else {{
+        const isRotX = (xAxis !== 'anio' && categories.length > 5);
+        const marginL = isCompact ? 50 : 62;
+        const marginR = 20;
+        const marginT = headerHeight + 18;
+        const marginB = isRotX ? (isCompact ? 68 : 88) : 40;
+        const plotW = W - marginL - marginR;
+        const plotH = H - marginT - marginB;
+        const bandW = plotW / Math.max(1, categories.length);
+
+        let maxY = 0;
+        if (chartType === 'stacked_100') {{
+          maxY = 100;
+        }} else if (chartType === 'stacked_bar') {{
+          categories.forEach(xk => {{
+            let sum = 0;
+            visibleSeries.forEach(sk => {{ sum += (values[xk] && values[xk][sk]) || 0; }});
+            if (sum > maxY) maxY = sum;
+          }});
+        }} else {{
+          categories.forEach(xk => {{
+            visibleSeries.forEach(sk => {{
+              const v = (values[xk] && values[xk][sk]) || 0;
+              if (v > maxY) maxY = v;
+            }});
+          }});
+        }}
+
+        const ticks = chartType === 'stacked_100' ? [0, 25, 50, 75, 100] : niceTicks(maxY, 5);
+        const domainMax = ticks[ticks.length - 1] || 1;
+        const yScale = v => marginT + plotH - (v / domainMax) * plotH;
+
+        // Grilla horizontal
+        ticks.forEach(tv => {{
+          const gy = yScale(tv);
+          const lbl = chartType === 'stacked_100' ? `${{tv}}%` : formatMetricVal(tv, metric, true);
+          svgBody += `<line x1="${{marginL}}" y1="${{gy.toFixed(1)}}" x2="${{W - marginR}}" y2="${{gy.toFixed(1)}}" stroke="#e2e8f0" stroke-dasharray="3,3" stroke-width="1"/>`;
+          svgBody += `<text x="${{marginL - 7}}" y="${{(gy + 4).toFixed(1)}}" text-anchor="end" font-size="10.5" fill="#64748b">${{lbl}}</text>`;
+        }});
+
+        // Eje X baseline
+        svgBody += `<line x1="${{marginL}}" y1="${{marginT + plotH}}" x2="${{W - marginR}}" y2="${{marginT + plotH}}" stroke="#94a3b8" stroke-width="1"/>`;
+
+        if (chartType === 'line') {{
+          visibleSeries.forEach(sk => {{
+            const col = colorMap[sk];
+            const pts = [];
+            categories.forEach((xk, ci) => {{
+              const v = (values[xk] && values[xk][sk]) || 0;
+              const cx = marginL + ci * bandW + bandW / 2;
+              const cy = yScale(v);
+              pts.push([cx, cy, v, xk]);
+            }});
+            if (pts.length > 0) {{
+              if (visibleSeries.length === 1) {{
+                const areaD = `M ${{pts[0][0].toFixed(1)}} ${{(marginT + plotH).toFixed(1)}} ` +
+                  pts.map(p => `L ${{p[0].toFixed(1)}} ${{p[1].toFixed(1)}}`).join(' ') +
+                  ` L ${{pts[pts.length - 1][0].toFixed(1)}} ${{(marginT + plotH).toFixed(1)}} Z`;
+                svgBody += `<path d="${{areaD}}" fill="${{col}}" fill-opacity="0.10"/>`;
+              }}
+              const lineD = pts.map((p, idx) => `${{idx === 0 ? 'M' : 'L'}} ${{p[0].toFixed(1)}} ${{p[1].toFixed(1)}}`).join(' ');
+              svgBody += `<path d="${{lineD}}" fill="none" stroke="${{col}}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>`;
+
+              pts.forEach(([cx, cy, v, xk]) => {{
+                const det = (cellsDetail[xk] && cellsDetail[xk][sk]) || {{ ints: 0, pals: 0 }};
+                const fMeta = getFilterMeta(xk, sk);
+                const tid = registerTooltipMeta({{
+                  title: xk,
+                  series: sk === 'Total' ? METRIC_LABELS[metric] : sk,
+                  valStr: formatMetricVal(v, metric, false) + ' ' + METRIC_LABELS[metric],
+                  extra: buildTooltipExtra(xk, sk, det, ''),
+                  fKey: fMeta.fKey,
+                  fVal: fMeta.fVal
+                }});
+                svgBody += `<circle class="svg-interactive" data-tid="${{tid}}" cx="${{cx.toFixed(1)}}" cy="${{cy.toFixed(1)}}" r="${{isCompact ? 3.8 : 4.5}}" fill="${{col}}" stroke="#ffffff" stroke-width="1.5"/>`;
+                if (visibleSeries.length === 1 && v > 0 && categories.length <= 15) {{
+                  svgBody += `<text pointer-events="none" x="${{cx.toFixed(1)}}" y="${{(cy - 8).toFixed(1)}}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#1e293b">${{formatMetricVal(v, metric, true)}}</text>`;
+                }}
+              }});
+            }}
+          }});
+        }} else {{
+          // Barras verticales: stacked_bar, stacked_100 o grouped_bar
+          categories.forEach((xk, ci) => {{
+            const bxCenter = marginL + ci * bandW + bandW / 2;
+            let rowTotal = 0;
+            visibleSeries.forEach(sk => {{ rowTotal += (values[xk] && values[xk][sk]) || 0; }});
+
+            if (chartType === 'stacked_bar' || chartType === 'stacked_100') {{
+              const barW = Math.max(8, Math.min(46, bandW * 0.64));
+              const bx = bxCenter - barW / 2;
+              let cumV = 0;
+              visibleSeries.forEach(sk => {{
+                const rawV = (values[xk] && values[xk][sk]) || 0;
+                if (rawV <= 0) return;
+                const plotV = chartType === 'stacked_100' ? (rowTotal > 0 ? (rawV / rowTotal) * 100 : 0) : rawV;
+                const yTop = yScale(cumV + plotV);
+                const yBot = yScale(cumV);
+                const bh = Math.max(1, yBot - yTop);
+                const det = (cellsDetail[xk] && cellsDetail[xk][sk]) || {{ ints: 0, pals: 0 }};
+                const fMeta = getFilterMeta(xk, sk);
+                const pct = rowTotal > 0 ? ((rawV / rowTotal) * 100).toFixed(1) : '100.0';
+                const tid = registerTooltipMeta({{
+                  title: xk,
+                  series: sk === 'Total' ? METRIC_LABELS[metric] : sk,
+                  valStr: formatMetricVal(rawV, metric, false) + ' ' + METRIC_LABELS[metric],
+                  extra: buildTooltipExtra(xk, sk, det, pct),
+                  fKey: fMeta.fKey,
+                  fVal: fMeta.fVal
+                }});
+                svgBody += `<rect class="svg-interactive" data-tid="${{tid}}" x="${{bx.toFixed(1)}}" y="${{yTop.toFixed(1)}}" width="${{barW.toFixed(1)}}" height="${{bh.toFixed(1)}}" fill="${{colorMap[sk]}}" rx="1.5"/>`;
+                cumV += plotV;
+              }});
+              if (rowTotal > 0 && categories.length <= 16 && chartType === 'stacked_bar') {{
+                const topY = yScale(cumV) - 5;
+                svgBody += `<text pointer-events="none" x="${{bxCenter.toFixed(1)}}" y="${{topY.toFixed(1)}}" text-anchor="middle" font-size="${{isCompact ? 9.5 : 10.5}}" font-weight="700" fill="#1e293b">${{formatMetricVal(rowTotal, metric, true)}}</text>`;
+              }}
+            }} else {{
+              // grouped_bar
+              const nS = Math.max(1, visibleSeries.length);
+              const groupW = Math.max(10, Math.min(54, bandW * 0.72));
+              const subW = Math.max(3, (groupW - (nS - 1) * 2) / nS);
+              const startX = bxCenter - groupW / 2;
+              visibleSeries.forEach((sk, si) => {{
+                const rawV = (values[xk] && values[xk][sk]) || 0;
+                if (rawV <= 0) return;
+                const yTop = yScale(rawV);
+                const bh = Math.max(1, (marginT + plotH) - yTop);
+                const sx = startX + si * (subW + 2);
+                const det = (cellsDetail[xk] && cellsDetail[xk][sk]) || {{ ints: 0, pals: 0 }};
+                const fMeta = getFilterMeta(xk, sk);
+                const tid = registerTooltipMeta({{
+                  title: xk,
+                  series: sk === 'Total' ? METRIC_LABELS[metric] : sk,
+                  valStr: formatMetricVal(rawV, metric, false) + ' ' + METRIC_LABELS[metric],
+                  extra: buildTooltipExtra(xk, sk, det, ''),
+                  fKey: fMeta.fKey,
+                  fVal: fMeta.fVal
+                }});
+                svgBody += `<rect class="svg-interactive" data-tid="${{tid}}" x="${{sx.toFixed(1)}}" y="${{yTop.toFixed(1)}}" width="${{subW.toFixed(1)}}" height="${{bh.toFixed(1)}}" fill="${{colorMap[sk]}}" rx="2"/>`;
+                if (nS === 1 && categories.length <= 16) {{
+                  svgBody += `<text pointer-events="none" x="${{(sx + subW / 2).toFixed(1)}}" y="${{(yTop - 5).toFixed(1)}}" text-anchor="middle" font-size="${{isCompact ? 9.5 : 10.5}}" font-weight="700" fill="#1e293b">${{formatMetricVal(rawV, metric, true)}}</text>`;
+                }}
+              }});
+            }}
+          }});
+        }}
+
+        // Etiquetas del Eje X
+        categories.forEach((xk, ci) => {{
+          const tx = marginL + ci * bandW + bandW / 2;
+          const ty = marginT + plotH + (isRotX ? 12 : 17);
+          const lblTxt = truncateLabel(xk, isRotX ? (isCompact ? 16 : 22) : 14);
+          if (isRotX) {{
+            svgBody += `<text x="${{tx.toFixed(1)}}" y="${{ty}}" transform="rotate(-35 ${{tx.toFixed(1)}} ${{ty}})" text-anchor="end" font-size="${{isCompact ? 10 : 11}}" font-weight="600" fill="#334155">${{escapeHtml(lblTxt)}}</text>`;
+          }} else {{
+            svgBody += `<text x="${{tx.toFixed(1)}}" y="${{ty}}" text-anchor="middle" font-size="${{isCompact ? 10.5 : 11.5}}" font-weight="700" fill="#334155">${{escapeHtml(lblTxt)}}</text>`;
+          }}
+        }});
+      }}
+
+      let headerSvg = '';
+      if (headerTitle) {{
+        headerSvg = `
+          <text x="16" y="21" font-size="13.5" font-weight="800" fill="#0f172a">${{escapeHtml(headerTitle)}}</text>
+          ${{opts.chartSub ? `<text x="16" y="34" font-size="10.5" fill="#64748b">${{escapeHtml(opts.chartSub)}}</text>` : ''}}
+        `;
+      }}
+
+      containerEl.innerHTML = `
+        <svg xmlns="http://www.w3.org/2000/svg" width="${{W}}" height="${{H}}" viewBox="0 0 ${{W}} ${{H}}" style="width:100%;max-width:${{W}}px;height:auto;display:block;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;">
+          <rect width="100%" height="100%" fill="#ffffff"/>
+          ${{headerSvg}}
+          ${{svgBody}}
+        </svg>`;
+    }}
+
+    function renderCustomChartDataTable(agg) {{
+      const wrap = document.getElementById('custom-chart-table-wrap');
+      if (!wrap) return;
+      const visibleSeries = agg.seriesList.filter(s => !hiddenCustomSeries.has(s));
+      const cols = visibleSeries.length > 0 ? visibleSeries : ['Total'];
+      const isProvBanca = (agg.xAxis === 'prov' && (agg.metric === 'ints_banca' || agg.metric === 'pals_banca'));
+      const headerCols = cols.map(s => `<th class="text-right">${{escapeHtml(s)}}</th>`).join('');
+      const showTotalCol = cols.length > 1 && agg.metric !== 'prom_pals';
+
+      let grandTotal = 0;
+      const rowSums = {{}};
+      const rowRawInts = {{}};
+      agg.categories.forEach(xk => {{
+        let rt = 0;
+        let ri = 0;
+        cols.forEach(sk => {{
+          rt += (agg.values[xk] && agg.values[xk][sk]) || 0;
+          ri += (agg.cellsDetail[xk] && agg.cellsDetail[xk][sk] && agg.cellsDetail[xk][sk].ints) || 0;
+        }});
+        rowSums[xk] = rt;
+        rowRawInts[xk] = ri;
+        grandTotal += rt;
+      }});
+
+      const bodyHtml = agg.categories.map(xk => {{
+        const tds = cols.map(sk => {{
+          const v = (agg.values[xk] && agg.values[xk][sk]) || 0;
+          return `<td class="text-right mono">${{formatMetricVal(v, agg.metric, false)}}</td>`;
+        }}).join('');
+        const pct = grandTotal > 0 ? ((rowSums[xk] / grandTotal) * 100).toFixed(1) : '0.0';
+        const totTd = showTotalCol ? `<td class="text-right mono" style="font-weight:800;">${{formatMetricVal(rowSums[xk], agg.metric, false)}}</td>` : '';
+        const dipTd = isProvBanca
+          ? `<td class="text-right mono" style="color:var(--text-secondary);">${{BANCAS_DIP[xk] || '—'}}</td><td class="text-right mono" style="color:var(--text-secondary);">${{rowRawInts[xk].toLocaleString('es-AR')}}</td>`
+          : '';
+        return `
+          <tr>
+            <td style="font-weight:700;">${{escapeHtml(xk)}}</td>
+            ${{dipTd}}
+            ${{tds}}
+            ${{totTd}}
+            <td class="text-right mono" style="color:var(--text-muted);">${{pct}}%</td>
+          </tr>`;
+      }}).join('');
+
+      wrap.innerHTML = `
+        <table>
+          <thead>
+            <tr>
+              <th>${{escapeHtml(AXIS_LABELS[agg.xAxis] || agg.xAxis)}}</th>
+              ${{isProvBanca ? '<th class="text-right">Diputados</th><th class="text-right">Ints. Brutas</th>' : ''}}
+              ${{headerCols}}
+              ${{showTotalCol ? '<th class="text-right">Total Fila</th>' : ''}}
+              <th class="text-right">%</th>
+            </tr>
+          </thead>
+          <tbody>${{bodyHtml}}</tbody>
+        </table>`;
+    }}
+
+    function getBuilderConfig() {{
+      return {{
+        metric: document.getElementById('cb-metric')?.value || 'ints',
+        xAxis: document.getElementById('cb-xaxis')?.value || 'anio',
+        seriesBy: document.getElementById('cb-series')?.value || 'camara',
+        chartType: document.getElementById('cb-type')?.value || 'stacked_bar',
+        topN: document.getElementById('cb-topn')?.value || '12',
+        excludeNoId: Boolean(document.getElementById('cb-exclude-noid')?.checked),
+        maxSeries: 7
+      }};
+    }}
+
+    function applyChartPreset(presetKey) {{
+      const p = CHART_PRESETS[presetKey];
+      if (!p) return;
+      document.querySelectorAll('#chart-presets-bar .preset-pill').forEach(el => el.classList.remove('active'));
+      const activeBtn = document.getElementById('preset-' + presetKey);
+      if (activeBtn) activeBtn.classList.add('active');
+
+      document.getElementById('cb-metric').value = p.metric;
+      document.getElementById('cb-xaxis').value = p.xAxis;
+      document.getElementById('cb-series').value = p.seriesBy;
+      document.getElementById('cb-type').value = p.chartType;
+      document.getElementById('cb-topn').value = p.topN;
+      document.getElementById('cb-exclude-noid').checked = Boolean(p.excludeNoId);
+
+      hiddenCustomSeries.clear();
+      lastChartAxisSignature = p.xAxis + '|' + p.seriesBy;
+      lastXAxisVal = p.xAxis;
+      renderPartyGroupingPanel();
+      renderCustomChart(p.title);
+    }}
+
+    function onChartControlChange() {{
+      document.querySelectorAll('#chart-presets-bar .preset-pill').forEach(el => el.classList.remove('active'));
+      const xSel = document.getElementById('cb-xaxis');
+      const mSel = document.getElementById('cb-metric');
+      const topSel = document.getElementById('cb-topn');
+      if (xSel && xSel.value === 'prov' && lastXAxisVal !== 'prov') {{
+        if (mSel && mSel.value === 'ints') mSel.value = 'ints_banca';
+        if (topSel) topSel.value = '0';
+      }} else if (xSel && xSel.value === 'partido' && lastXAxisVal !== 'partido') {{
+        if (topSel) topSel.value = '0';
+      }}
+      lastXAxisVal = xSel ? xSel.value : 'anio';
+
+      const cfg = getBuilderConfig();
+      const sig = cfg.xAxis + '|' + cfg.seriesBy;
+      if (sig !== lastChartAxisSignature) {{
+        hiddenCustomSeries.clear();
+        lastChartAxisSignature = sig;
+      }}
+      renderPartyGroupingPanel();
+      renderCustomChart();
+    }}
+
+    function toggleCustomSeries(seriesName) {{
+      if (hiddenCustomSeries.has(seriesName)) hiddenCustomSeries.delete(seriesName);
+      else hiddenCustomSeries.add(seriesName);
+      renderCustomChart();
+    }}
+
+    function renderCustomChart(overrideTitle = null) {{
+      const cfg = getBuilderConfig();
+      const agg = aggregateChartData(filteredRows, cfg);
+      LAST_CUSTOM_CHART_DATA = agg;
+
+      const mLbl = METRIC_LABELS[cfg.metric] || cfg.metric;
+      const xLbl = AXIS_LABELS[cfg.xAxis] || cfg.xAxis;
+      const sLbl = (cfg.seriesBy !== 'none' && cfg.seriesBy !== cfg.xAxis)
+        ? ` desglosado por ${{AXIS_LABELS[cfg.seriesBy]}}`
+        : '';
+      const autoTitle = overrideTitle || `${{mLbl}} por ${{xLbl}}${{sLbl}}`;
+      const autoSub = `${{agg.totalRowsAnalyzed.toLocaleString('es-AR')}} intervenciones consideradas en el gráfico` +
+        (agg.perBancaNote ? ` · ${{agg.perBancaNote}}` : '');
+
+      const titleEl = document.getElementById('cb-active-title');
+      const subEl = document.getElementById('cb-active-subtitle');
+      if (titleEl) titleEl.textContent = autoTitle;
+      if (subEl) subEl.textContent = autoSub;
+
+      renderSVGChart(
+        document.getElementById('custom-chart-svg-wrap'),
+        document.getElementById('custom-chart-legend'),
+        agg,
+        {{
+          width: 980,
+          height: 390,
+          compact: false,
+          chartType: cfg.chartType,
+          hiddenSeries: hiddenCustomSeries,
+          onToggleSeries: 'toggleCustomSeries',
+          chartTitle: autoTitle,
+          chartSub: autoSub
+        }}
+      );
+      renderCustomChartDataTable(agg);
+    }}
+
+    function toggleChartTable() {{
+      const wrap = document.getElementById('custom-chart-table-wrap');
+      const btn = document.getElementById('btn-toggle-chart-table');
+      if (!wrap || !btn) return;
+      const isHidden = wrap.classList.contains('hidden');
+      wrap.classList.toggle('hidden');
+      btn.textContent = isHidden ? 'Ocultar tabla de datos' : 'Ver tabla de datos';
+    }}
+
+    function renderFourCoreCharts() {{
+      // Card 1: N° Intervenciones por Año
+      const q1Sel = document.getElementById('q1-sel')?.value || 'camara';
+      const agg1 = aggregateChartData(filteredRows, {{
+        metric: 'ints', xAxis: 'anio', seriesBy: q1Sel, chartType: 'stacked_bar', topN: '0',
+        excludeNoId: (q1Sel === 'partido' || q1Sel === 'prov')
+      }});
+      renderSVGChart(document.getElementById('q1-svg'), document.getElementById('q1-legend'), agg1, {{
+        width: 560, height: 265, compact: true,
+        chartType: q1Sel === 'none' ? 'grouped_bar' : 'stacked_bar'
+      }});
+
+      // Card 2: N° Palabras por Año
+      const q2Sel = document.getElementById('q2-sel')?.value || 'camara';
+      const agg2 = aggregateChartData(filteredRows, {{
+        metric: 'pals', xAxis: 'anio', seriesBy: q2Sel, chartType: 'stacked_bar', topN: '0',
+        excludeNoId: (q2Sel === 'partido' || q2Sel === 'prov')
+      }});
+      renderSVGChart(document.getElementById('q2-svg'), document.getElementById('q2-legend'), agg2, {{
+        width: 560, height: 265, compact: true,
+        chartType: q2Sel === 'none' ? 'grouped_bar' : 'stacked_bar'
+      }});
+
+      // Card 3: Por Provincia (Per-capitalizada por diputados por defecto)
+      const q3Sel = document.getElementById('q3-sel')?.value || 'ints_banca';
+      let q3Cfg = {{ metric: 'ints_banca', xAxis: 'prov', seriesBy: 'partido', chartType: 'horiz_bar', topN: '0', excludeNoId: true }};
+      if (q3Sel === 'pals_banca') q3Cfg = {{ metric: 'pals_banca', xAxis: 'prov', seriesBy: 'partido', chartType: 'horiz_bar', topN: '0', excludeNoId: true }};
+      else if (q3Sel === 'ints_partido') q3Cfg = {{ metric: 'ints', xAxis: 'prov', seriesBy: 'partido', chartType: 'horiz_bar', topN: '0', excludeNoId: true }};
+      else if (q3Sel === 'pals_partido') q3Cfg = {{ metric: 'pals', xAxis: 'prov', seriesBy: 'partido', chartType: 'horiz_bar', topN: '0', excludeNoId: true }};
+      else if (q3Sel === 'ints_camara') q3Cfg = {{ metric: 'ints_banca', xAxis: 'prov', seriesBy: 'camara', chartType: 'horiz_bar', topN: '0', excludeNoId: true }};
+      const agg3 = aggregateChartData(filteredRows, q3Cfg);
+      renderSVGChart(document.getElementById('q3-svg'), document.getElementById('q3-legend'), agg3, {{
+        width: 560, height: 295, compact: true, chartType: 'horiz_bar'
+      }});
+
+      // Card 4: Por Partido Político (sin recorte oculto; responde al agrupador manual en "Otros")
+      const q4Sel = document.getElementById('q4-sel')?.value || 'ints_prov';
+      let q4Cfg = {{ metric: 'ints', xAxis: 'partido', seriesBy: 'prov', chartType: 'horiz_bar', topN: '0', excludeNoId: true }};
+      if (q4Sel === 'pals_prov') q4Cfg = {{ metric: 'pals', xAxis: 'partido', seriesBy: 'prov', chartType: 'horiz_bar', topN: '0', excludeNoId: true }};
+      else if (q4Sel === 'ints_camara') q4Cfg = {{ metric: 'ints', xAxis: 'partido', seriesBy: 'camara', chartType: 'horiz_bar', topN: '0', excludeNoId: true }};
+      else if (q4Sel === 'ints_anio') q4Cfg = {{ metric: 'ints', xAxis: 'anio', seriesBy: 'partido', chartType: 'line', topN: '0', excludeNoId: true }};
+      const agg4 = aggregateChartData(filteredRows, q4Cfg);
+      renderSVGChart(document.getElementById('q4-svg'), document.getElementById('q4-legend'), agg4, {{
+        width: 560, height: 295, compact: true, chartType: q4Cfg.chartType
+      }});
+    }}
+
+    function promoteCoreChart(cardNum) {{
+      let cfg = null;
+      if (cardNum === 1) {{
+        const s = document.getElementById('q1-sel')?.value || 'camara';
+        cfg = {{ metric: 'ints', xAxis: 'anio', seriesBy: s, chartType: s === 'none' ? 'grouped_bar' : 'stacked_bar', topN: '0', excludeNoId: (s === 'partido' || s === 'prov') }};
+      }} else if (cardNum === 2) {{
+        const s = document.getElementById('q2-sel')?.value || 'camara';
+        cfg = {{ metric: 'pals', xAxis: 'anio', seriesBy: s, chartType: s === 'none' ? 'grouped_bar' : 'stacked_bar', topN: '0', excludeNoId: (s === 'partido' || s === 'prov') }};
+      }} else if (cardNum === 3) {{
+        const s = document.getElementById('q3-sel')?.value || 'ints_banca';
+        if (s === 'pals_banca') cfg = {{ metric: 'pals_banca', xAxis: 'prov', seriesBy: 'partido', chartType: 'horiz_bar', topN: '0', excludeNoId: true }};
+        else if (s === 'ints_partido') cfg = {{ metric: 'ints', xAxis: 'prov', seriesBy: 'partido', chartType: 'horiz_bar', topN: '0', excludeNoId: true }};
+        else if (s === 'pals_partido') cfg = {{ metric: 'pals', xAxis: 'prov', seriesBy: 'partido', chartType: 'horiz_bar', topN: '0', excludeNoId: true }};
+        else if (s === 'ints_camara') cfg = {{ metric: 'ints_banca', xAxis: 'prov', seriesBy: 'camara', chartType: 'horiz_bar', topN: '0', excludeNoId: true }};
+        else cfg = {{ metric: 'ints_banca', xAxis: 'prov', seriesBy: 'partido', chartType: 'horiz_bar', topN: '0', excludeNoId: true }};
+      }} else if (cardNum === 4) {{
+        const s = document.getElementById('q4-sel')?.value || 'ints_prov';
+        if (s === 'pals_prov') cfg = {{ metric: 'pals', xAxis: 'partido', seriesBy: 'prov', chartType: 'horiz_bar', topN: '0', excludeNoId: true }};
+        else if (s === 'ints_camara') cfg = {{ metric: 'ints', xAxis: 'partido', seriesBy: 'camara', chartType: 'horiz_bar', topN: '0', excludeNoId: true }};
+        else if (s === 'ints_anio') cfg = {{ metric: 'ints', xAxis: 'anio', seriesBy: 'partido', chartType: 'line', topN: '0', excludeNoId: true }};
+        else cfg = {{ metric: 'ints', xAxis: 'partido', seriesBy: 'prov', chartType: 'horiz_bar', topN: '0', excludeNoId: true }};
+      }}
+      if (!cfg) return;
+      document.getElementById('cb-metric').value = cfg.metric;
+      document.getElementById('cb-xaxis').value = cfg.xAxis;
+      document.getElementById('cb-series').value = cfg.seriesBy;
+      document.getElementById('cb-type').value = cfg.chartType;
+      document.getElementById('cb-topn').value = cfg.topN;
+      document.getElementById('cb-exclude-noid').checked = Boolean(cfg.excludeNoId);
+      lastXAxisVal = cfg.xAxis;
+      onChartControlChange();
+      document.getElementById('custom-builder-card')?.scrollIntoView({{ behavior: 'smooth', block: 'start' }});
+    }}
+
+    function renderChartsTab() {{
+      TOOLTIP_META = {{}};
+      tooltipSeq = 0;
+      renderPartyGroupingPanel();
+      renderCustomChart();
+      renderFourCoreCharts();
+    }}
+
+    function downloadChartPNG() {{
+      const svgEl = document.querySelector('#custom-chart-svg-wrap svg');
+      if (!svgEl) return;
+      const w = parseInt(svgEl.getAttribute('width') || '980', 10);
+      const h = parseInt(svgEl.getAttribute('height') || '390', 10);
+      const scale = 2;
+      const svgData = new XMLSerializer().serializeToString(svgEl);
+      const svgBlob = new Blob([svgData], {{ type: 'image/svg+xml;charset=utf-8' }});
+      const url = URL.createObjectURL(svgBlob);
+      const img = new Image();
+      img.onload = function () {{
+        const canvas = document.createElement('canvas');
+        canvas.width = w * scale;
+        canvas.height = h * scale;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        URL.revokeObjectURL(url);
+        const a = document.createElement('a');
+        a.download = 'grafico_politica_comercial_1929_1939.png';
+        a.href = canvas.toDataURL('image/png');
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      }};
+      img.src = url;
+    }}
+
+    function exportChartDataCSV() {{
+      const agg = LAST_CUSTOM_CHART_DATA;
+      if (!agg || !agg.categories.length) return;
+      const visibleSeries = agg.seriesList.filter(s => !hiddenCustomSeries.has(s));
+      const cols = visibleSeries.length > 0 ? visibleSeries : ['Total'];
+      const xLbl = AXIS_LABELS[agg.xAxis] || agg.xAxis;
+      const headers = [xLbl, ...cols, 'Total_Fila'];
+      const rowsCsv = [headers.map(h => `"${{String(h).replace(/"/g, '""')}}"`).join(',')];
+
+      for (const xk of agg.categories) {{
+        let rSum = 0;
+        const vals = cols.map(sk => {{
+          const v = (agg.values[xk] && agg.values[xk][sk]) || 0;
+          rSum += v;
+          return Number.isInteger(v) ? v : v.toFixed(2);
+        }});
+        const totStr = Number.isInteger(rSum) ? rSum : rSum.toFixed(2);
+        rowsCsv.push([`"${{String(xk).replace(/"/g, '""')}}"`, ...vals, totStr].join(','));
+      }}
+
+      const blob = new Blob(['\\uFEFF' + rowsCsv.join('\\n')], {{ type: 'text/csv;charset=utf-8;' }});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'datos_grafico_politica_comercial.csv';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }}
+
+    // Tooltip flotante y filtro al hacer clic en elementos SVG
+    function moveChartTooltip(evt) {{
+      const tip = document.getElementById('chart-tooltip');
+      if (!tip) return;
+      const x = Math.min(window.innerWidth - 335, evt.clientX + 14);
+      const y = Math.max(10, evt.clientY - 12);
+      tip.style.left = x + 'px';
+      tip.style.top = y + 'px';
+    }}
+
+    function showChartTooltip(evt, tid) {{
+      const meta = TOOLTIP_META[tid];
+      const tip = document.getElementById('chart-tooltip');
+      if (!meta || !tip) return;
+      tip.innerHTML = `
+        <div style="font-weight:800;color:#ffffff;margin-bottom:2px;">${{escapeHtml(meta.title)}}</div>
+        <div style="color:#93c5fd;font-weight:700;font-size:11px;">${{escapeHtml(meta.series)}}</div>
+        <div style="font-size:12.5px;font-weight:800;color:#fef08a;margin:3px 0;">${{escapeHtml(meta.valStr)}}</div>
+        <div style="font-size:10.5px;color:#cbd5e1;">${{escapeHtml(meta.extra)}}</div>
+        ${{meta.fKey ? '<div style="font-size:10px;color:#94a3b8;margin-top:3px;">Clic para filtrar este criterio</div>' : ''}}
+      `;
+      tip.classList.remove('hidden');
+      moveChartTooltip(evt);
+    }}
+
+    function hideChartTooltip() {{
+      const tip = document.getElementById('chart-tooltip');
+      if (tip) tip.classList.add('hidden');
+    }}
+
+    function onSvgElementClick(tid) {{
+      const meta = TOOLTIP_META[tid];
+      if (!meta || !meta.fKey || !meta.fVal) return;
+      hideChartTooltip();
+      quickFilter(meta.fKey, meta.fVal);
+    }}
+
     document.addEventListener('DOMContentLoaded', () => {{
+      const tabGraf = document.getElementById('tab-graficos');
+      if (tabGraf) {{
+        tabGraf.addEventListener('mouseover', evt => {{
+          const el = evt.target.closest('.svg-interactive');
+          if (el && el.dataset.tid) showChartTooltip(evt, el.dataset.tid);
+        }});
+        tabGraf.addEventListener('mousemove', evt => {{
+          const el = evt.target.closest('.svg-interactive');
+          if (el && el.dataset.tid) moveChartTooltip(evt);
+          else hideChartTooltip();
+        }});
+        tabGraf.addEventListener('mouseout', evt => {{
+          const el = evt.target.closest('.svg-interactive');
+          if (el) hideChartTooltip();
+        }});
+        tabGraf.addEventListener('click', evt => {{
+          const el = evt.target.closest('.svg-interactive');
+          if (el && el.dataset.tid) onSvgElementClick(el.dataset.tid);
+        }});
+      }}
       updateDateRangeButtonUI();
       applyFilters();
     }});
@@ -3326,23 +5489,28 @@ def construir_html_dashboard_estandarizado(
 
 
 def generar_dashboard_desde_palabras(
-    lista_palabras: List[str],
-    titulo_dashboard: str = "Política Comercial Argentina entre Crisis (1929–1939) — Explorador de Intervenciones y NER",
+    lista_palabras: Optional[List[str]] = None,
+    titulo_dashboard: str = "Política Comercial Argentina entre Crisis (1929–1939) — Explorador de Intervenciones y Gráficos",
     subtitulo_dashboard: Optional[str] = None,
     ruta_salida: Optional[str] = None,
     forzar_recarga_supabase: bool = False,
-    max_caracteres_extracto: int = 900,
+    max_caracteres_extracto: int = 420,
+    archivo_palabras: Optional[str] = None,
 ) -> str:
     """
-    Genera el Dashboard HTML interactivo y autocontenido a partir de `lista_palabras`.
+    Genera el Dashboard HTML interactivo y autocontenido a partir de `lista_palabras`
+    o desde `archivo_palabras` (por defecto `Lista temas para delimitar intervenciones de política comercial en general.pdf`).
     Si el caché local existe y `forzar_recarga_supabase=False`, opera sin requerir red.
     """
+    if lista_palabras is None:
+        lista_palabras = cargar_palabras_desde_archivo(archivo_palabras)
+
     supabase_client = None
     if forzar_recarga_supabase:
         from database_connection import supabase as supabase_client
 
     if ruta_salida is None:
-        ruta_salida = os.path.join(DIR_GRAFICOS, "dashboard_roca_runciman_ner.html")
+        ruta_salida = os.path.join(DIR_GRAFICOS, "dashboard_politica_comercial_1929_1939.html")
 
     df = cargar_datos_intervenciones(supabase_client, forzar_recarga=forzar_recarga_supabase)
     datos_dashboard = procesar_intervenciones_por_palabras(
@@ -3379,18 +5547,24 @@ def main():
         "--palabras",
         nargs="+",
         default=None,
-        help="Lista de palabras o frases a buscar (ej. --palabras 'Roca-Runciman' 'Ley 11.693' 'Frigorífico')",
+        help="Lista de palabras o frases a buscar (ej. --palabras 'Política comercial' 'Exportaciones' 'Aranceles')",
+    )
+    parser.add_argument(
+        "--archivo-palabras",
+        type=str,
+        default=None,
+        help="Ruta a PDF o TXT con palabras/temas (por defecto lee 'Lista temas para delimitar intervenciones de política comercial en general.pdf')",
     )
     parser.add_argument(
         "--titulo",
         type=str,
-        default="Política Comercial Argentina entre Crisis (1929–1939) — Explorador de Intervenciones y NER",
+        default="Política Comercial Argentina entre Crisis (1929–1939) — Explorador de Intervenciones y Gráficos",
         help="Título del dashboard HTML.",
     )
     parser.add_argument(
         "--salida",
         type=str,
-        default=os.path.join(DIR_GRAFICOS, "dashboard_roca_runciman_ner.html"),
+        default=os.path.join(DIR_GRAFICOS, "dashboard_politica_comercial_1929_1939.html"),
         help="Ruta del archivo HTML de salida.",
     )
     parser.add_argument(
@@ -3400,12 +5574,17 @@ def main():
     )
     args = parser.parse_args()
 
-    palabras_a_usar = args.palabras if args.palabras else PALABRAS_DEFAULT_COMERCIO_EXTERIOR
+    palabras_a_usar = (
+        args.palabras
+        if args.palabras
+        else cargar_palabras_desde_archivo(args.archivo_palabras)
+    )
     generar_dashboard_desde_palabras(
         lista_palabras=palabras_a_usar,
         titulo_dashboard=args.titulo,
         ruta_salida=args.salida,
         forzar_recarga_supabase=args.recalcular,
+        archivo_palabras=args.archivo_palabras,
     )
 
 
