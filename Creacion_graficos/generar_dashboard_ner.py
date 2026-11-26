@@ -17,6 +17,7 @@ frigoríficos, control de cambios, Banco Central, Junta Nacional de Carnes):
 import os
 import sys
 import re
+import csv
 import json
 import argparse
 from collections import Counter
@@ -492,11 +493,31 @@ def _extraer_ventana_contexto(
     return fragmento
 
 
-def _clasificar_actor_no_identificado(txt_norm: str) -> Tuple[str, str, str]:
+def _clasificar_actor_no_identificado(txt_norm: str, txt_orig: str = "") -> Tuple[str, str, str]:
     """
     Cuando una intervención figura sin legislador individual asignado, distingue si
-    corresponde a un Mensaje/Ministro del Poder Ejecutivo o a Secretaría/Presidencia.
+    corresponde a Presidencia/Secretaría Parlamentaria o a un Mensaje/Ministro del Poder Ejecutivo.
+    Prioriza los encabezados iniciales explícitos antes de inspeccionar palabras del cuerpo del texto.
     """
+    inicio_norm = normalizar_texto_busqueda(str(txt_orig or "")[:140]) or txt_norm[:140]
+    if (
+        inicio_norm.startswith("sr presidente")
+        or inicio_norm.startswith("senor presidente")
+        or inicio_norm.startswith("sr secretario")
+        or inicio_norm.startswith("varios senores")
+    ):
+        return (
+            "Presidencia / Secretaría Parlamentaria",
+            "Autoridad de Cámara / Secretaría",
+            "Institucional (Recinto)",
+        )
+    if inicio_norm.startswith("sr ministro") or inicio_norm.startswith("sr ministra") or inicio_norm.startswith("senor ministro"):
+        return (
+            "Poder Ejecutivo / Ministerio",
+            "Poder Ejecutivo Nacional",
+            "Gabinete Nacional",
+        )
+
     indicadores_pe = (
         "poder ejecutivo",
         "ministro de hacienda",
@@ -530,8 +551,8 @@ def procesar_intervenciones_por_palabras(
     """
     Filtra y analiza el DataFrame enriquecido de intervenciones a partir de `lista_palabras`.
     Devuelve la estructura completa de intervenciones, textos completos para ficha documental,
-    leyes tratadas, sesiones, provincias, partidos y entidades NER lista para renderizar en el
-    dashboard autocontenido.
+    metadatos adicionales para exportación CSV, leyes tratadas, sesiones, provincias, partidos y
+    entidades NER lista para renderizar en el dashboard autocontenido.
     """
     terminos_info = normalizar_lista_palabras(lista_palabras)
     if not terminos_info:
@@ -545,6 +566,7 @@ def procesar_intervenciones_por_palabras(
 
     registros_dashboard = []
     textos_completos: Dict[int, str] = {}
+    csv_extra_meta: Dict[int, Dict[str, str]] = {}
     frecuencia_terminos_global = Counter()
     menciones_terminos_global = Counter()
 
@@ -576,6 +598,10 @@ def procesar_intervenciones_por_palabras(
         txt_orig = str(getattr(row, "texto_final", "") or "").strip()
         extracto = _extraer_ventana_contexto(txt_orig, terminos_hallados, max_chars=max_caracteres_extracto)
         textos_completos[id_int] = txt_orig
+        csv_extra_meta[id_int] = {
+            "tipo_sesion": str(getattr(row, "tipo_sesion", "") or "Ordinaria"),
+            "codigo_tomo": str(getattr(row, "codigo_tomo", "") or "S/D"),
+        }
 
         entidades_limpias = []
         for nom_e, cat_e, rx_e in _PATRONES_ENTIDADES_MEMORIA:
@@ -615,7 +641,7 @@ def procesar_intervenciones_por_palabras(
         rol_str = str(getattr(row, "rol", "Legislador"))
 
         if "NO IDENTIFICADO" in parl_str.upper() or parl_str == "No Identificado":
-            parl_str, partido_str, prov_str = _clasificar_actor_no_identificado(txt_norm)
+            parl_str, partido_str, prov_str = _clasificar_actor_no_identificado(txt_norm, txt_orig)
             coalicion_str = (
                 "Poder Ejecutivo Nacional"
                 if "Poder Ejecutivo" in parl_str
@@ -671,7 +697,90 @@ def procesar_intervenciones_por_palabras(
         "bancas_senadores_por_prov": BANCAS_SENADORES_POR_PROVINCIA,
         "intervenciones": registros_dashboard,
         "textos_completos": textos_completos,
+        "csv_extra_meta": csv_extra_meta,
     }
+
+
+def exportar_tabla_csv_intervenciones(datos_dashboard: Dict, ruta_csv: str) -> str:
+    """
+    Exporta una tabla analítica completa en CSV (UTF-8 con BOM) con las intervenciones
+    filtradas de política comercial y todas las variables necesarias para análisis externos
+    en Excel, Python, R o Stata.
+    """
+    columnas = [
+        "id_intervencion",
+        "parlamentario",
+        "partido_politico",
+        "coalicion",
+        "provincia",
+        "bancas_diputados_provincia",
+        "observaciones_padron",
+        "camara",
+        "rol",
+        "anio",
+        "fecha",
+        "sesion",
+        "tipo_sesion",
+        "codigo_tomo",
+        "archivo",
+        "nro_pagina",
+        "ley_tratada",
+        "leyes_asociadas",
+        "terminos_politica_comercial",
+        "total_menciones_comerciales",
+        "entidades_ner",
+        "num_palabras",
+        "intervencion",
+    ]
+
+    bancas_map = datos_dashboard.get("bancas_diputados", {})
+    textos_map = datos_dashboard.get("textos_completos", {})
+    extra_map = datos_dashboard.get("csv_extra_meta", {})
+    rows = datos_dashboard.get("intervenciones", [])
+
+    os.makedirs(os.path.dirname(os.path.abspath(ruta_csv)), exist_ok=True)
+    with open(ruta_csv, "w", encoding="utf-8-sig", newline="") as f:
+        writer = csv.writer(f, quoting=csv.QUOTE_MINIMAL)
+        writer.writerow(columnas)
+        for r in rows:
+            id_int = r["id"]
+            extra = extra_map.get(id_int, {})
+            bancas_prov = bancas_map.get(r["prov"], "")
+            menc_dict = r.get("menciones", {}) or {}
+            total_menc = sum(int(v) for v in menc_dict.values())
+            ner_str = "; ".join(f"{n['e']} ({n['c']}: {n['f']})" for n in (r.get("ner") or []))
+            leyes_str = " | ".join(r.get("leyes") or [r.get("ley", "")])
+            terminos_str = "; ".join(f"{t} ({menc_dict.get(t, 1)})" for t in (r.get("terminos") or []))
+            texto_full = textos_map.get(id_int) or r.get("texto", "")
+
+            writer.writerow([
+                id_int,
+                r.get("parl", ""),
+                r.get("partido", ""),
+                r.get("coalicion", ""),
+                r.get("prov", ""),
+                bancas_prov,
+                r.get("obs", ""),
+                r.get("camara", ""),
+                r.get("rol", ""),
+                r.get("anio", ""),
+                r.get("fecha", ""),
+                r.get("sesion", ""),
+                extra.get("tipo_sesion", ""),
+                extra.get("codigo_tomo", ""),
+                r.get("archivo", ""),
+                r.get("pag", ""),
+                r.get("ley", ""),
+                leyes_str,
+                terminos_str,
+                total_menc,
+                ner_str,
+                r.get("pals", 0),
+                texto_full,
+            ])
+
+    print(f"[OK] Tabla CSV analítica exportada: '{ruta_csv}' ({len(rows):,d} filas · {len(columnas)} columnas)")
+    return ruta_csv
 
 
 def construir_html_dashboard_estandarizado(
@@ -695,7 +804,8 @@ def construir_html_dashboard_estandarizado(
             f"(1929–1939) · Conceptos analizados: {muestra_etq}"
         ).replace(",", ".")
 
-    payload_js = json.dumps(datos_dashboard, ensure_ascii=False)
+    datos_html = {k: v for k, v in datos_dashboard.items() if k != "csv_extra_meta"}
+    payload_js = json.dumps(datos_html, ensure_ascii=False)
 
     return f'''<!DOCTYPE html>
 <html lang="es">
@@ -5712,10 +5822,12 @@ def generar_dashboard_desde_palabras(
     forzar_recarga_supabase: bool = False,
     max_caracteres_extracto: int = 420,
     archivo_palabras: Optional[str] = None,
+    ruta_csv: Optional[str] = None,
 ) -> str:
     """
     Genera el Dashboard HTML interactivo y autocontenido a partir de `lista_palabras`
-    o desde `archivo_palabras` (por defecto `Lista temas para delimitar intervenciones de política comercial en general.pdf`).
+    o desde `archivo_palabras` (por defecto `Lista temas para delimitar intervenciones de política comercial en general.pdf`),
+    y exporta también la tabla analítica CSV con todas las variables e intervenciones completas.
     Si el caché local existe y `forzar_recarga_supabase=False`, opera sin requerir red.
     """
     if lista_palabras is None:
@@ -5748,6 +5860,15 @@ def generar_dashboard_desde_palabras(
         f"[OK] Dashboard autocontenido generado exitosamente en: '{ruta_salida}' "
         f"({len(datos_dashboard['intervenciones']):,d} intervenciones · {len(html_content):,d} bytes)"
     )
+
+    if ruta_csv:
+        exportar_tabla_csv_intervenciones(datos_dashboard, ruta_csv)
+    else:
+        csv_raiz = os.path.join(RUTA_PADRE, "intervenciones_politica_comercial_1929_1939.csv")
+        csv_graficos = os.path.join(DIR_GRAFICOS, "intervenciones_politica_comercial_1929_1939.csv")
+        exportar_tabla_csv_intervenciones(datos_dashboard, csv_raiz)
+        exportar_tabla_csv_intervenciones(datos_dashboard, csv_graficos)
+
     return ruta_salida
 
 
@@ -5784,6 +5905,12 @@ def main():
         help="Ruta del archivo HTML de salida.",
     )
     parser.add_argument(
+        "--csv",
+        type=str,
+        default=None,
+        help="Ruta opcional para exportar la tabla analítica CSV (por defecto exporta en raíz del repo y Creacion_graficos/graficos/).",
+    )
+    parser.add_argument(
         "--recalcular",
         action="store_true",
         help="Fuerza la recarga de las tablas 3NF desde Supabase ignorando el caché local.",
@@ -5801,6 +5928,7 @@ def main():
         ruta_salida=args.salida,
         forzar_recarga_supabase=args.recalcular,
         archivo_palabras=args.archivo_palabras,
+        ruta_csv=args.csv,
     )
 
 
